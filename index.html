@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="uz">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>Ochiq Dunyo Otishmasi</title>
+  <link rel="stylesheet" href="/src/style.css" />
+</head>
+<body>
+  <div id="hud" class="hidden">
+    <div id="scope"></div>
+    <div id="crosshair"></div>
+    <div id="hitmarker">✕</div>
+    <div id="damage"></div>
+    <div id="objective"></div>
+    <canvas id="minimap" width="180" height="180"></canvas>
+    <div id="health"><div id="health-bar"></div><span id="health-text"></span></div>
+    <div id="ammo"><div id="weapon-name"></div><div id="ammo-count"></div></div>
+    <div id="message"></div>
+    <div id="prompt"></div>
+  </div>
+
+  <div id="menu">
+    <h1>OCHIQ DUNYO</h1>
+    <p id="menu-text">7 ta missiyani bajaring va orolni dushmandan tozalang.</p>
+    <button id="play" disabled>YUKLANMOQDA...</button>
+    <form id="online">
+      <input id="name" maxlength="16" placeholder="Ismingiz" autocomplete="off" />
+      <input id="room" maxlength="8" placeholder="Xona kodi" autocomplete="off" />
+      <select id="mode" title="Yangi xona rejimi">
+        <option value="coop">Birgalikda</option>
+        <option value="pvp">Bir-biriga qarshi</option>
+      </select>
+      <button id="join" disabled>MULTIPLAYER</button>
+    </form>
+    <ul>
+      <li><b>W A S D</b> — yurish</li>
+      <li><b>Shift</b> — yugurish</li>
+      <li><b>Space</b> — sakrash</li>
+      <li><b>Sichqoncha</b> — qarash va otish</li>
+      <li><b>O'ng tugma</b> — nishonga olish</li>
+      <li><b>E</b> — jipga o'tirish / tushish</li>
+      <li><b>Jipda: W A S D, Space</b> — haydash va tormoz</li>
+      <li><b>R</b> — o'q to'ldirish</li>
+      <li><b>1 / 2 / 3 / 4</b> — qurol almashtirish</li>
+      <li><b>Esc</b> — pauza</li>
+    </ul>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

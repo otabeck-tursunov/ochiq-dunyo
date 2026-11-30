@@ -1,0 +1,316 @@
+import * as THREE from 'three';
+import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { CAMPS, heightAt, resolveCollisions, raycastWorld } from './world.js';
+
+const PER_CAMP = 6;
+const SIGHT = 55;
+const SHOOT_RANGE = 40;
+const PACES = ['Idle', 'Walk', 'Run'];
+
+const gunMetal = new THREE.MeshStandardMaterial({ color: 0x1d1f21, roughness: 0.4, metalness: 0.8 });
+
+// Animatsiyali askar modeli va qo'lidagi qurol.
+export function buildModel(assets, gunTemplate) {
+  const group = new THREE.Group();
+  const body = cloneSkinned(assets.soldier.scene);
+  body.rotation.y = Math.PI;
+  body.traverse((o) => {
+    if (o.isMesh) {
+      o.castShadow = true;
+      // Animatsiya paytida g'oyib bo'lmasligi uchun chegara sferasi kattaroq.
+      o.computeBoundingSphere();
+      o.boundingSphere.radius *= 1.6;
+    }
+  });
+  const gun = gunTemplate.clone();
+  group.add(body, gun);
+
+  const mixer = new THREE.AnimationMixer(body);
+  const actions = {};
+  for (const name of ['Idle', 'Walk', 'Run']) {
+    const clip = THREE.AnimationClip.findByName(assets.soldier.animations, name);
+    actions[name] = mixer.clipAction(clip);
+  }
+  actions.Idle.play();
+  mixer.update(Math.random() * 2);
+  const hand = body.getObjectByName('mixamorigRightHand') ?? body.getObjectByName('mixamorig:RightHand');
+  return { group, body, gun, hand, mixer, actions, animation: 'Idle' };
+}
+
+export function animate(e, name, dt) {
+  if (e.animation !== name) {
+    e.actions[name].reset().fadeIn(0.25).play();
+    e.actions[e.animation].fadeOut(0.25);
+    e.animation = name;
+  }
+  e.mixer.update(dt);
+  // Qurol o'ng qo'lga ergashadi, stvoli doim oldinga qaraydi.
+  e.group.updateMatrixWorld(true);
+  e.hand.getWorldPosition(e.gun.position);
+  e.group.worldToLocal(e.gun.position);
+  e.gun.position.z += 0.12;
+}
+
+// Nur va shar kesishishi: masofa yoki null.
+export function raySphere(origin, dir, center, radius) {
+  const ox = center.x - origin.x;
+  const oy = center.y - origin.y;
+  const oz = center.z - origin.z;
+  const t = ox * dir.x + oy * dir.y + oz * dir.z;
+  if (t < 0) return null;
+  const d2 = ox * ox + oy * oy + oz * oz - t * t;
+  return d2 > radius * radius ? null : t - Math.sqrt(radius * radius - d2);
+}
+
+export class Enemies {
+  constructor(scene, colliders, assets, gunTemplate) {
+    this.scene = scene;
+    this.assets = assets;
+    this.gunTemplate = gunTemplate;
+    this.colliders = colliders;
+    this.list = [];
+    this.reset();
+  }
+
+  reset() {
+    for (const e of this.list) this.scene.remove(e.group);
+    this.list = [];
+    CAMPS.forEach((camp, campIndex) => {
+      for (let i = 0; i < PER_CAMP; i++) {
+        const angle = (i / PER_CAMP) * Math.PI * 2;
+        const model = buildModel(this.assets, this.gunTemplate);
+        const { group } = model;
+        const home = new THREE.Vector3(camp.x + Math.cos(angle) * 14, 0, camp.z + Math.sin(angle) * 14);
+        group.position.copy(home).setY(heightAt(home.x, home.z));
+        this.scene.add(group);
+        this.list.push({
+          ...model,
+          home,
+          campIndex,
+          goal: home.clone(),
+          health: 100,
+          cooldown: 1 + Math.random(),
+          alert: 0,
+          wait: Math.random() * 3,
+          dying: 0,
+          strafe: Math.random() < 0.5 ? -1 : 1,
+        });
+      }
+    });
+  }
+
+  aliveInCamp(campIndex) {
+    return this.list.filter((e) => e.campIndex === campIndex && !e.boss && e.health > 0).length;
+  }
+
+  // Kattaroq va chidamliroq qo'mondon.
+  spawnBoss(campIndex) {
+    const camp = CAMPS[campIndex];
+    const model = buildModel(this.assets, this.gunTemplate);
+    const { group } = model;
+    const home = new THREE.Vector3(camp.x, 0, camp.z + 12);
+    group.position.copy(home).setY(heightAt(home.x, home.z));
+    group.scale.setScalar(1.5);
+    model.body.traverse((o) => {
+      if (!o.isMesh) return;
+      o.material = o.material.clone();
+      o.material.color.set(0xff5a4a);
+    });
+    this.scene.add(group);
+    const boss = {
+      ...model, home, campIndex, boss: true, goal: home.clone(),
+      health: 700, cooldown: 1, alert: 0, wait: 2, dying: 0, strafe: 1,
+    };
+    this.list.push(boss);
+    return boss;
+  }
+
+  // O'yinchi tirilganda tirik dushmanlar o'z joyiga qaytadi.
+  calm() {
+    for (const e of this.list) {
+      if (e.health <= 0) continue;
+      e.alert = 0;
+      e.cooldown = 1.5;
+      e.goal.copy(e.home);
+      e.group.position.copy(e.home).setY(heightAt(e.home.x, e.home.z));
+    }
+  }
+
+  // O'yinchi o'qi: eng yaqin dushmanni topadi.
+  hitTest(origin, dir, maxDist) {
+    let best = null;
+    const center = new THREE.Vector3();
+    for (const enemy of this.list) {
+      if (enemy.health <= 0) continue;
+      const p = enemy.group.position;
+      const s = enemy.group.scale.x;
+      for (const [y, radius, head] of [[1.66, 0.2, true], [1.18, 0.42, false], [0.5, 0.34, false]]) {
+        const t = raySphere(origin, dir, center.set(p.x, p.y + y * s, p.z), radius * s);
+        if (t !== null && t < maxDist && (!best || t < best.distance)) best = { enemy, distance: t, head };
+      }
+    }
+    return best;
+  }
+
+  damage(enemy, amount) {
+    if (enemy.health <= 0) return false;
+    enemy.health -= amount;
+    this.alertNear(enemy.group.position, 20);
+    return enemy.health <= 0;
+  }
+
+  alertNear(position, radius) {
+    for (const e of this.list) {
+      if (e.health > 0 && e.group.position.distanceTo(position) < radius) e.alert = 8;
+    }
+  }
+
+  // targets: o'yinchi yoki o'yinchilar ro'yxati { position, moving }.
+  // onShot(from, to, hit, damage, target) — dushman otganda chaqiriladi.
+  update(dt, targets, onShot, viewer) {
+    const players = Array.isArray(targets) ? targets : [targets];
+    const view = viewer ?? players[0]?.position;
+    const eye = new THREE.Vector3();
+    const target = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+
+    const canSee = (p, player) => {
+      eye.set(p.x, p.y + 1.65, p.z);
+      target.set(player.position.x, player.position.y + 1.4, player.position.z);
+      dir.subVectors(target, eye);
+      const len = dir.length();
+      dir.divideScalar(len);
+      return raycastWorld(eye, dir, len, this.colliders) >= len - 0.1;
+    };
+
+    for (const e of this.list) {
+      const p = e.group.position;
+      if (e.health <= 0) {
+        this.fall(e, dt);
+        continue;
+      }
+
+      // Juda uzoqdagilar chizilmaydi.
+      e.group.visible = p.distanceTo(view) < 150;
+
+      // Ko'rinayotgan eng yaqin o'yinchi, bo'lmasa shunchaki eng yaqini.
+      const flat = (t) => Math.hypot(t.position.x - p.x, t.position.z - p.z);
+      const ordered = [...players].sort((a, b) => flat(a) - flat(b));
+      const seen = ordered.find((t) => flat(t) < SIGHT && canSee(p, t));
+      const player = seen ?? ordered[0];
+      const sees = Boolean(seen);
+      const dx = player ? player.position.x - p.x : 0;
+      const dz = player ? player.position.z - p.z : 0;
+      const dist = player ? Math.hypot(dx, dz) : Infinity;
+
+      if (sees) e.alert = 6;
+      else e.alert -= dt;
+      if (!player) e.alert = 0;
+
+      let moveX = 0;
+      let moveZ = 0;
+      let speed = 0;
+
+      if (e.alert > 0) {
+        e.group.rotation.y = Math.atan2(dx, dz);
+        const nx = dx / (dist || 1);
+        const nz = dz / (dist || 1);
+        if (!sees || dist > 24) {
+          moveX = nx;
+          moveZ = nz;
+          speed = 3.8;
+        } else {
+          // Yaqinda yon tomonga siljib turadi.
+          moveX = -nz * e.strafe;
+          moveZ = nx * e.strafe;
+          speed = 1.8;
+          if (Math.random() < dt * 0.5) e.strafe *= -1;
+        }
+
+        e.cooldown -= dt;
+        if (sees && dist < SHOOT_RANGE && e.cooldown <= 0) {
+          e.cooldown = 0.7 + Math.random() * 0.9;
+          const chance = THREE.MathUtils.clamp(0.75 - dist / 70 - (player.moving ? 0.2 : 0), 0.1, 0.7);
+          const hit = Math.random() < chance;
+          const from = new THREE.Vector3(p.x, p.y + 1.35, p.z);
+          const to = target.clone();
+          if (!hit) {
+            to.x += (Math.random() - 0.5) * 3;
+            to.y += Math.random() * 1.5;
+            to.z += (Math.random() - 0.5) * 3;
+          }
+          onShot(from, to, hit, (5 + Math.random() * 5) * (e.boss ? 1.8 : 1), player);
+        }
+      } else {
+        // Patrul
+        const gx = e.goal.x - p.x;
+        const gz = e.goal.z - p.z;
+        const gd = Math.hypot(gx, gz);
+        if (gd > 0.8) {
+          moveX = gx / gd;
+          moveZ = gz / gd;
+          speed = 1.6;
+          e.group.rotation.y = Math.atan2(gx, gz);
+        }
+        e.wait -= dt;
+        if (e.wait <= 0) {
+          e.wait = 4 + Math.random() * 4;
+          e.goal.set(e.home.x + (Math.random() - 0.5) * 12, 0, e.home.z + (Math.random() - 0.5) * 12);
+        }
+      }
+
+      p.x += moveX * speed * dt;
+      p.z += moveZ * speed * dt;
+      resolveCollisions(p, 0.45, p.y, this.colliders);
+      p.y = heightAt(p.x, p.z);
+
+      e.pace = speed > 2.5 ? 2 : speed > 0 ? 1 : 0;
+      if (e.group.visible) animate(e, PACES[e.pace], dt);
+    }
+  }
+
+  fall(e, dt) {
+    e.dying += dt;
+    e.group.rotation.x = -Math.min(e.dying * 4, Math.PI / 2);
+    if (e.dying > 8) e.group.visible = false;
+  }
+
+  // Co-op: hostdan sheriklarga yuboriladigan holat.
+  snapshot() {
+    const round = (v) => Math.round(v * 100) / 100;
+    return this.list.map((e) => [
+      round(e.group.position.x), round(e.group.position.z), round(e.group.rotation.y), Math.ceil(e.health), e.pace ?? 0,
+    ]);
+  }
+
+  apply(data) {
+    data.forEach((values, i) => {
+      const e = this.list[i];
+      if (!e) return;
+      e.remote = values;
+      e.health = values[3];
+    });
+  }
+
+  // Co-op: sherikda dushmanlar hostdan kelgan holatga silliq ergashadi.
+  follow(dt, view) {
+    const blend = 1 - Math.exp(-12 * dt);
+    for (const e of this.list) {
+      if (!e.remote) continue;
+      const [x, z, ry, , pace] = e.remote;
+      const p = e.group.position;
+      if (e.health <= 0) {
+        this.fall(e, dt);
+        continue;
+      }
+      e.dying = 0;
+      p.x += (x - p.x) * blend;
+      p.z += (z - p.z) * blend;
+      p.y = heightAt(p.x, p.z);
+      e.group.rotation.set(0, ry, 0);
+      e.group.visible = p.distanceTo(view) < 150;
+      e.pace = pace;
+      if (e.group.visible) animate(e, PACES[pace] ?? 'Idle', dt);
+    }
+  }
+}

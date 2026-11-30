@@ -1,0 +1,9 @@
+# Render.com uchun sozlama (New -> Blueprint).
+services:
+  - type: web
+    name: ochiq-dunyo
+    runtime: node
+    plan: free
+    buildCommand: npm install --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /
