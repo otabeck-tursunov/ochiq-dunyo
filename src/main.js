@@ -56,6 +56,7 @@ let clearedCamps = new Set();
 let lookIdle = 0; // sichqoncha qimirlamagan vaqt
 let net = null; // multiplayerda server bilan aloqa
 let worldTimer = 0; // co-op: holatni yuborish vaqti
+let worldCount = 0;
 let victorySent = false;
 let lastFrame = performance.now();
 
@@ -515,7 +516,10 @@ function coopStep(dt) {
     worldTimer -= dt;
     if (worldTimer <= 0) {
       worldTimer = 0.1;
-      net.send({ t: 'world', w: { m: missions.snapshot(), e: enemies.snapshot() } });
+      // Har 2 soniyada to'liq holat (yangi qo'shilganlar uchun), oraliqda faqat o'zgarishlar.
+      const full = worldCount++ % 20 === 0;
+      const viewers = team().map((p) => p.position);
+      net.send({ t: 'world', w: { m: missions.snapshot(), e: enemies.snapshot(full, viewers) } });
     }
     if (missions.done && !victorySent) {
       victorySent = true;

@@ -71,16 +71,27 @@ test('haqiqiy WebSocket: ikki o\'yinchi bir-birini ko\'radi', async () => {
       socket.onopen = () => socket.send(JSON.stringify({ t: 'join', name, room: 'test' }));
       socket.onmessage = (event) => {
         const message = JSON.parse(event.data);
+        if (message.t === 'scores') socket.names = message.list.map((p) => p.name);
         if (message.t === 'snap' && message.players.length === 2) resolve({ socket, message });
       };
     });
   try {
     const [first, second] = await Promise.all([connect('Bir'), connect('Ikki')]);
-    assert.deepEqual(first.message.players.map((p) => p.name).sort(), ['Bir', 'Ikki']);
+    assert.deepEqual([...first.socket.names].sort(), ['Bir', 'Ikki']);
+    assert.equal(first.message.players[0].length, 11);
     first.socket.close();
     second.socket.close();
     const response = await fetch(`http://localhost:${server.http.address().port}/..%2fpackage.json`);
     assert.equal(response.status, 404);
+
+    const base = `http://localhost:${server.http.address().port}`;
+    const page = await fetch(`${base}/`, { headers: { 'accept-encoding': 'gzip' } });
+    if (page.status === 200) {
+      // dist yig'ilgan bo'lsa: siqish va 304 javobi.
+      assert.equal(page.headers.get('content-encoding'), 'gzip');
+      const again = await fetch(`${base}/`, { headers: { 'accept-encoding': 'gzip', 'if-none-match': page.headers.get('etag') } });
+      assert.equal(again.status, 304);
+    }
   } finally {
     server.close();
   }

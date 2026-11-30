@@ -1,7 +1,9 @@
 // O'yin serveri: yig'ilgan o'yinni (dist) tarqatadi va /ws orqali multiplayerni boshqaradi.
 import { createServer } from 'node:http';
-import { createReadStream } from 'node:fs';
-import { stat } from 'node:fs/promises';
+import { readFile, stat } from 'node:fs/promises';
+import { createHash } from 'node:crypto';
+import { promisify } from 'node:util';
+import { brotliCompress, gzip, constants } from 'node:zlib';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer } from 'ws';
@@ -16,27 +18,74 @@ const TYPES = {
   '.jpg': 'image/jpeg', '.hdr': 'application/octet-stream',
 };
 
+const compressors = {
+  br: (data) => promisify(brotliCompress)(data, { params: { [constants.BROTLI_PARAM_QUALITY]: 5 } }),
+  gzip: promisify(gzip),
+};
+const cache = new Map(); // fayl -> o'qilgan va siqilgan nusxalar
+
+async function load(file) {
+  const info = await stat(file);
+  if (!info.isFile()) throw new Error('fayl emas');
+  let entry = cache.get(file);
+  if (!entry || entry.mtime !== info.mtimeMs) {
+    const data = await readFile(file);
+    const hash = createHash('sha1').update(data).digest('base64url');
+    entry = { mtime: info.mtimeMs, data, hash, packed: {} };
+    cache.set(file, entry);
+  }
+  return entry;
+}
+
+// Vite nomiga xesh qo'shgan fayllar hech qachon o'zgarmaydi; qolgan resurslar 30 kun saqlanadi.
+function cacheControl(file) {
+  if (file.endsWith('.html')) return 'no-cache';
+  if (/[\\/]assets[\\/]index-[\w-]{8}\.(js|css)$/.test(file)) return 'public, max-age=31536000, immutable';
+  return 'public, max-age=2592000';
+}
+
 async function serveFile(request, response) {
-  let file;
   try {
     const url = decodeURIComponent(new URL(request.url, 'http://x').pathname);
-    file = path.join(DIST, url === '/' ? 'index.html' : url);
-    if (!file.startsWith(DIST + path.sep) || !(await stat(file)).isFile()) throw new Error('yo\'q');
+    const file = path.join(DIST, url === '/' ? 'index.html' : url);
+    if (!file.startsWith(DIST + path.sep)) throw new Error('tashqarida');
+    const entry = await load(file);
+
+    const accepted = String(request.headers['accept-encoding'] ?? '');
+    // JPG allaqachon siqilgan.
+    const encoding = path.extname(file) === '.jpg' ? null : ['br', 'gzip'].find((e) => accepted.includes(e));
+    const etag = `"${entry.hash}${encoding ? `-${encoding}` : ''}"`;
+    const headers = {
+      'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream',
+      'Cache-Control': cacheControl(file),
+      ETag: etag,
+      Vary: 'Accept-Encoding',
+    };
+    if (request.headers['if-none-match'] === etag) {
+      response.writeHead(304, headers).end();
+      return;
+    }
+    let body = entry.data;
+    if (encoding) {
+      body = await (entry.packed[encoding] ??= compressors[encoding](entry.data));
+      headers['Content-Encoding'] = encoding;
+    }
+    headers['Content-Length'] = body.length;
+    response.writeHead(200, headers).end(request.method === 'HEAD' ? undefined : body);
   } catch {
     response.writeHead(404).end('Topilmadi');
-    return;
   }
-  response.writeHead(200, {
-    'Content-Type': TYPES[path.extname(file)] ?? 'application/octet-stream',
-    'Cache-Control': file.endsWith('.html') ? 'no-cache' : 'public, max-age=3600',
-  });
-  createReadStream(file).pipe(response);
 }
 
 export function startServer(port) {
   const rooms = new Map();
   const http = createServer(serveFile);
-  const sockets = new WebSocketServer({ server: http, path: '/ws', maxPayload: 16384 });
+  const sockets = new WebSocketServer({
+    server: http,
+    path: '/ws',
+    maxPayload: 16384,
+    perMessageDeflate: { threshold: 256, zlibDeflateOptions: { level: 3 }, concurrencyLimit: 4 },
+  });
 
   sockets.on('connection', (socket) => {
     let room = null;

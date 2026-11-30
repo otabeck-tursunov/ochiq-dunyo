@@ -105,9 +105,10 @@ export class Net {
     } else if (m.t === 'over') events.over(m.winner);
   }
 
-  snapshot(players) {
+  snapshot(rows) {
     const seen = new Set();
-    for (const p of players) {
+    for (const [id, x, y, z, yaw, pitch, weapon, car, heading, hp, alive] of rows) {
+      const p = { id, x, y, z, yaw, pitch, weapon, car: car < 0 ? null : car, heading, hp, alive: alive === 1 };
       if (p.id === this.id) {
         this.health = p.hp;
         continue;
@@ -117,7 +118,7 @@ export class Net {
       if (!remote) {
         remote = { ...buildModel(this.game.assets, this.game.gun), data: p, fall: 0 };
         remote.group.position.set(p.x, p.y, p.z);
-        remote.group.add(nameTag(p.name));
+        remote.group.add(nameTag(this.nameOf(p.id)));
         this.game.scene.add(remote.group);
         this.remotes.set(p.id, remote);
       }

@@ -15,9 +15,10 @@ const REMATCH = 8;
 const COOP_RESPAWN = 5;
 const COOP_REMATCH = 12;
 
+const round = (v) => Math.round(v * 100) / 100;
 const number = (v, limit) => (Number.isFinite(v) ? Math.max(-limit, Math.min(limit, v)) : 0);
 const index = (v, size) => Number.isInteger(v) && v >= 0 && v < size;
-const point = (p) => (Array.isArray(p) ? [number(p[0], 400), number(p[1], 100), number(p[2], 400)] : [0, 0, 0]);
+const point = (p) => (Array.isArray(p) ? [number(p[0], 400), number(p[1], 100), number(p[2], 400)].map(round) : [0, 0, 0]);
 
 export function cleanName(name) {
   return String(name ?? '').replace(/[\u0000-\u001f<>]/g, '').trim().slice(0, 16) || 'O\'yinchi';
@@ -250,10 +251,11 @@ export class Room {
       if (!p.alive && (!this.restartAt || this.mode === 'coop') && this.time >= p.respawnAt) this.respawn(p);
       else if (p.alive && p.hp < 100 && this.time - p.lastHurt > 6) p.hp = Math.min(100, p.hp + 6 * dt);
     }
-    const players = [...this.players.values()].map((p) => ({
-      id: p.id, name: p.name, x: p.x, y: p.y, z: p.z, yaw: p.yaw, pitch: p.pitch,
-      weapon: p.weapon, car: p.car, heading: p.heading, hp: p.hp, alive: p.alive,
-    }));
+    // Ixcham ko'rinish; tartibi src/net.js dagi bilan bir xil. Ismlar 'scores' xabarida.
+    const players = [...this.players.values()].map((p) => [
+      p.id, round(p.x), round(p.y), round(p.z), round(p.yaw), round(p.pitch),
+      p.weapon, p.car ?? -1, round(p.heading), Math.ceil(p.hp), p.alive ? 1 : 0,
+    ]);
     this.broadcast({ t: 'snap', players });
   }
 }

@@ -275,21 +275,32 @@ export class Enemies {
     if (e.dying > 8) e.group.visible = false;
   }
 
-  // Co-op: hostdan sheriklarga yuboriladigan holat.
-  snapshot() {
-    const round = (v) => Math.round(v * 100) / 100;
-    return this.list.map((e) => [
-      round(e.group.position.x), round(e.group.position.z), round(e.group.rotation.y), Math.ceil(e.health), e.pace ?? 0,
-    ]);
+  // Co-op: hostdan sheriklarga yuboriladigan holat — [raqam, x, z, burilish, sog'liq, qadam].
+  // full bo'lmasa faqat o'zgargan va o'yinchilarga yaqin dushmanlar yuboriladi.
+  snapshot(full = true, viewers = []) {
+    const round = (v) => Math.round(v * 10) / 10;
+    const rows = [];
+    this.sent ??= [];
+    this.list.forEach((e, i) => {
+      const p = e.group.position;
+      const row = [i, round(p.x), round(p.z), round(e.group.rotation.y), Math.ceil(e.health), e.pace ?? 0];
+      const key = row.join();
+      const hurt = this.sent[i]?.health !== row[4];
+      const near = viewers.some((v) => Math.hypot(v.x - p.x, v.z - p.z) < 160);
+      if (!full && (this.sent[i]?.key === key || (!near && !hurt))) return;
+      this.sent[i] = { key, health: row[4] };
+      rows.push(row);
+    });
+    return rows;
   }
 
-  apply(data) {
-    data.forEach((values, i) => {
+  apply(rows) {
+    for (const [i, ...values] of rows) {
       const e = this.list[i];
-      if (!e) return;
+      if (!e) continue;
       e.remote = values;
       e.health = values[3];
-    });
+    }
   }
 
   // Co-op: sherikda dushmanlar hostdan kelgan holatga silliq ergashadi.
