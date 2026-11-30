@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { withShadows } from './assets.js';
+import { quality } from './quality.js';
 import { terrainMaterial, createWater, createGrass, treeKinds, chunkedInstances } from './scenery.js';
 import { buildContainer } from './models.js';
 
@@ -92,7 +93,7 @@ function findSun(sky) {
 
 // Bo'rtiq-botiq tosh shakli.
 function boulderGeometry(random) {
-  const geometry = new THREE.IcosahedronGeometry(1, 4);
+  const geometry = new THREE.IcosahedronGeometry(1, quality.simpleProps ? 2 : 4);
   const p = geometry.attributes.position;
   const uv = geometry.attributes.uv;
   const v = new THREE.Vector3();
@@ -130,21 +131,26 @@ export function createWorld(scene, assets) {
   const { textures, models } = assets;
 
   scene.background = assets.sky;
-  scene.environment = assets.sky;
-  scene.environmentIntensity = 0.75;
-  scene.fog = new THREE.Fog(0xb4c8da, 110, 480);
+  if (quality.simpleMaterials) {
+    // Atrof aksi o'rniga arzon umumiy yorug'lik.
+    scene.add(new THREE.HemisphereLight(0xdcecff, 0x6a5a42, 1.5));
+  } else {
+    scene.environment = assets.sky;
+    scene.environmentIntensity = 0.75;
+  }
+  scene.fog = new THREE.Fog(0xb4c8da, quality.fogStart, Math.min(480, quality.viewDistance));
 
   const sunDirection = findSun(assets.sky);
   const sun = new THREE.DirectionalLight(0xffedd0, 2.6);
-  sun.castShadow = true;
-  sun.shadow.mapSize.set(2048, 2048);
+  sun.castShadow = quality.shadows > 0;
+  sun.shadow.mapSize.setScalar(quality.shadows || 512);
   Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 1, far: 240 });
   sun.shadow.bias = -0.0003;
   sun.shadow.normalBias = 0.04;
   scene.add(sun, sun.target);
 
   // Yer
-  const ground = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, 300, 300);
+  const ground = new THREE.PlaneGeometry(WORLD_SIZE, WORLD_SIZE, quality.terrainSegments, quality.terrainSegments);
   ground.rotateX(-Math.PI / 2);
   const pos = ground.attributes.position;
   const blend = [];
@@ -163,11 +169,11 @@ export function createWorld(scene, assets) {
   }
   ground.setAttribute('blend', new THREE.Float32BufferAttribute(blend, 3));
   ground.computeVertexNormals();
-  const groundMesh = new THREE.Mesh(ground, terrainMaterial(textures));
+  const groundMesh = new THREE.Mesh(ground, terrainMaterial(textures, quality.simpleMaterials));
   groundMesh.receiveShadow = true;
   scene.add(groundMesh);
 
-  const water = createWater(WATER_LEVEL);
+  const water = createWater(WATER_LEVEL, quality.simpleMaterials);
   scene.add(water);
 
   const freeSpot = () => {
@@ -191,7 +197,7 @@ export function createWorld(scene, assets) {
   };
 
   // Daraxtlar
-  const kinds = treeKinds(textures, shape);
+  const kinds = treeKinds(textures, shape, quality.simpleProps);
   const trees = kinds.map(() => []);
   for (let i = 0; i < 900; i++) {
     const p = freeSpot();
@@ -215,7 +221,7 @@ export function createWorld(scene, assets) {
     const p = freeSpot();
     if (!p) continue;
     const s = 0.6 + rand() * 1.8;
-    const kind = i < 24 ? i % 2 : 2 + (i % 2);
+    const kind = i < 24 && !quality.simpleProps ? i % 2 : 2 + (i % 2);
     rocks[kind].push(matrix(p.x, p.y + (kind < 2 ? -0.08 * s : s * 0.25), p.z, s, rand() * 6));
     colliders.push({ type: 'circle', x: p.x, z: p.z, r: s * 0.85, top: p.y + s * 1.1 });
   }
@@ -243,8 +249,17 @@ export function createWorld(scene, assets) {
     mesh.position.set(x, y + h / 2, z);
     scene.add(mesh);
   };
+  const concrete = new THREE.MeshLambertMaterial({ color: 0xa8a49a });
+  const wood = new THREE.MeshLambertMaterial({ color: 0x6b5232 });
+  const drum = new THREE.MeshLambertMaterial({ color: 0x9a3328 });
+  const solid = (geometry, material, x, y, z) => {
+    const mesh = new THREE.Mesh(geometry, material);
+    mesh.position.set(x, y, z);
+    detail.add(mesh);
+  };
   const barriers = (x, z, w, d) => {
     const y = boxCollider(x, z, w, 1.3, d);
+    if (quality.simpleProps) return solid(new THREE.BoxGeometry(w, 1.25, d * 0.7), concrete, x, y + 0.65, z);
     const long = Math.max(w, d);
     const count = Math.round(long / 1.57);
     for (let i = 0; i < count; i++) {
@@ -254,6 +269,7 @@ export function createWorld(scene, assets) {
   };
   const crates = (x, z, size) => {
     const y = boxCollider(x, z, size, size, size);
+    if (quality.simpleProps) return solid(new THREE.BoxGeometry(size, size, size), wood, x, y + size / 2, z);
     const s = size / 1.24;
     for (let level = 0; level < 2; level++) {
       for (const side of [-1, 1]) {
@@ -263,7 +279,8 @@ export function createWorld(scene, assets) {
   };
   const barrel = (x, z) => {
     const y = heightAt(x, z);
-    prop(models.barrel, x, y, z, x + z, 1.25);
+    if (quality.simpleProps) solid(new THREE.CylinderGeometry(0.35, 0.35, 1.1, 10), drum, x, y + 0.55, z);
+    else prop(models.barrel, x, y, z, x + z, 1.25);
     colliders.push({ type: 'circle', x, z, r: 0.38, top: y + 1.1 });
   };
 
@@ -297,7 +314,7 @@ export function createWorld(scene, assets) {
   }
 
   const updateGrass = createGrass(scene, heightAt, (x, z, y) =>
-    y > WATER_LEVEL + 1.3 && y < 8 && !FLAT_ZONES.slice(1).some((f) => Math.hypot(x - f.x, z - f.z) < 14));
+    y > WATER_LEVEL + 1.3 && y < 8 && !FLAT_ZONES.slice(1).some((f) => Math.hypot(x - f.x, z - f.z) < 14), quality.grass);
 
   const update = (time, center) => {
     water.userData.update(time);

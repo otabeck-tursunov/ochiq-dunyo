@@ -2,11 +2,13 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 // Bir nechta teksturani vaznlar bo'yicha aralashtiradigan yer materiali.
-export function terrainMaterial(textures) {
+export function terrainMaterial(textures, simple = false) {
   const { grass, forest, sand, rock } = textures;
   const normalMap = forest.normalMap.clone();
   normalMap.repeat.set(150, 150);
-  const material = new THREE.MeshStandardMaterial({ map: grass.map, normalMap, roughness: 0.95, envMapIntensity: 0.55 });
+  const material = simple
+    ? new THREE.MeshLambertMaterial({ map: grass.map })
+    : new THREE.MeshStandardMaterial({ map: grass.map, normalMap, roughness: 0.95, envMapIntensity: 0.55 });
   material.onBeforeCompile = (shader) => {
     shader.uniforms.forestMap = { value: forest.map };
     shader.uniforms.sandMap = { value: sand.map };
@@ -62,7 +64,14 @@ function waveNormals(size = 256) {
   return texture;
 }
 
-export function createWater(level) {
+export function createWater(level, simple = false) {
+  if (simple) {
+    const flat = new THREE.Mesh(new THREE.PlaneGeometry(3000, 3000), new THREE.MeshLambertMaterial({ color: 0x2a6478 }));
+    flat.rotation.x = -Math.PI / 2;
+    flat.position.y = level;
+    flat.userData.update = () => {};
+    return flat;
+  }
   const normalMap = waveNormals();
   normalMap.repeat.set(180, 180);
   const water = new THREE.Mesh(
@@ -124,20 +133,21 @@ function branchTexture() {
 }
 
 // Qarag'ay: tana va qavat-qavat shoxlar.
-function pineGeometry(random) {
-  const trunk = new THREE.CylinderGeometry(0.05, 0.34, 9, 8, 4).translate(0, 4.5, 0);
+function pineGeometry(random, light) {
+  const trunk = new THREE.CylinderGeometry(0.05, 0.34, 9, light ? 5 : 8, light ? 1 : 4).translate(0, 4.5, 0);
   const uv = trunk.attributes.uv;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * 2, uv.getY(i) * 5);
 
   const branches = [];
-  const tiers = 13;
+  const tiers = light ? 8 : 13;
   for (let t = 0; t < tiers; t++) {
     const k = t / (tiers - 1);
     const y = 1.9 + k * 7;
     const length = 2.7 * (1 - k) + 0.55;
-    const count = 7;
+    const count = light ? 5 : 7;
     for (let i = 0; i < count; i++) {
-      const branch = new THREE.PlaneGeometry(length, length * 0.8, 2, 1);
+      // Yengil variantda shoxlar kattaroq, lekin kamroq.
+      const branch = new THREE.PlaneGeometry(length, length * (light ? 1.15 : 0.8), light ? 1 : 2, 1);
       branch.translate(length / 2, 0, 0);
       // Uchi pastga egilgan.
       const p = branch.attributes.position;
@@ -164,7 +174,7 @@ function pineGeometry(random) {
   return { trunk, crown };
 }
 
-export function treeKinds(textures, random) {
+export function treeKinds(textures, random, light = false) {
   const bark = new THREE.MeshStandardMaterial({ ...textures.bark, roughness: 1 });
   const leaves = new THREE.MeshLambertMaterial({ map: branchTexture(), alphaTest: 0.4, side: THREE.DoubleSide });
   // Ikki tomonli kartada orqa yuzning normalini ag'darmaymiz.
@@ -175,7 +185,7 @@ export function treeKinds(textures, random) {
     );
   };
   return [0, 1, 2].map(() => {
-    const { trunk, crown } = pineGeometry(random);
+    const { trunk, crown } = pineGeometry(random, light);
     return [
       { geometry: trunk, material: bark },
       { geometry: crown, material: leaves },
@@ -229,9 +239,10 @@ function tuftGeometry() {
 }
 
 // O'yinchi atrofidagi o't-o'lan. Joylashuv katakka bog'liq, shuning uchun sakramaydi.
-export function createGrass(scene, heightAt, allowed) {
+export function createGrass(scene, heightAt, allowed, radius = 42) {
+  if (!radius) return () => {};
   const SPACING = 0.75;
-  const RADIUS = 42;
+  const RADIUS = radius;
   const time = { value: 0 };
   const material = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
   material.onBeforeCompile = (shader) => {

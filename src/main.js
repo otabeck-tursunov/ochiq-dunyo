@@ -10,17 +10,18 @@ import { initAudio, gunshot, beep } from './audio.js';
 import { Vehicles } from './vehicle.js';
 import { Missions } from './missions.js';
 import { Net } from './net.js';
+import { quality, choice, level, saveChoice, simplify, createAutoScaler } from './quality.js';
 
-const renderer = new THREE.WebGLRenderer({ antialias: true });
-renderer.setPixelRatio(Math.min(devicePixelRatio, 1.25));
+const renderer = new THREE.WebGLRenderer({ antialias: quality.antialias, powerPreference: 'high-performance' });
+renderer.setPixelRatio(Math.min(devicePixelRatio, quality.pixelRatio));
 renderer.setSize(innerWidth, innerHeight);
-renderer.shadowMap.enabled = true;
+renderer.shadowMap.enabled = quality.shadows > 0;
 renderer.toneMapping = THREE.ACESFilmicToneMapping;
 renderer.toneMappingExposure = 0.85;
 document.body.appendChild(renderer.domElement);
 
 const scene = new THREE.Scene();
-const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, 1200);
+const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, quality.viewDistance);
 scene.add(camera);
 
 const playButton = document.getElementById('play');
@@ -30,7 +31,11 @@ const assets = await loadAssets((part) => {
   playButton.textContent = 'YUKLAB BO\'LMADI';
   throw error;
 });
+// Model materiallari ulardan nusxa olinishidan oldin soddalashtiriladi.
+for (const model of Object.values(assets.models)) simplify(model);
+simplify(assets.soldier.scene);
 const guns = buildGuns(assets);
+guns.forEach(simplify);
 const world = createWorld(scene, assets);
 const player = new Player(camera, world.colliders);
 const weapons = new Weapons(camera, guns);
@@ -47,6 +52,14 @@ const missions = new Missions(scene, {
   },
   sound: () => beep(660, 0.1, 0.3),
 });
+simplify(scene);
+
+const qualitySelect = document.getElementById('quality');
+const names = { low: 'Past', medium: "O'rta", high: 'Yuqori' };
+qualitySelect.options[0].textContent = choice === 'auto' ? `Avto (${names[level]})` : 'Avto';
+qualitySelect.value = choice;
+qualitySelect.addEventListener('change', () => saveChoice(qualitySelect.value));
+const autoScale = createAutoScaler(renderer);
 
 let state = 'menu'; // menu | playing | paused | dead | over
 let kills = 0;
@@ -63,6 +76,11 @@ let lastFrame = performance.now();
 // Dori qutisi (qizil xochli) yoki o'q-dori sandig'i
 function pickupModel(kind) {
   if (kind === 'ammo') {
+    if (quality.simpleProps) {
+      const box = new THREE.Group();
+      box.add(new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.4), new THREE.MeshLambertMaterial({ color: 0x4d5a2c })));
+      return box;
+    }
     const crate = withShadows(assets.models.crate.clone());
     crate.scale.setScalar(0.6);
     return crate;
@@ -78,7 +96,7 @@ function pickupModel(kind) {
       group.add(bar);
     }
   }
-  return withShadows(group);
+  return simplify(withShadows(group));
 }
 
 // Dori va o'q qutilari
@@ -605,6 +623,7 @@ renderer.setAnimationLoop((time) => {
   else if (net && state === 'paused') netStep(dt);
   world.update(timer.getElapsed(), player.position);
   renderer.render(scene, camera);
+  autoScale();
 });
 
 // Faqat ishlab chiqish rejimida: sinov uchun ichki holatga kirish.

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
+import { quality } from './quality.js';
 import { CAMPS, heightAt, resolveCollisions, raycastWorld } from './world.js';
 
 const PER_CAMP = 6;
@@ -16,7 +17,7 @@ export function buildModel(assets, gunTemplate) {
   body.rotation.y = Math.PI;
   body.traverse((o) => {
     if (o.isMesh) {
-      o.castShadow = true;
+      o.castShadow = quality.shadows > 0;
       // Animatsiya paytida g'oyib bo'lmasligi uchun chegara sferasi kattaroq.
       o.computeBoundingSphere();
       o.boundingSphere.radius *= 1.6;
@@ -43,7 +44,12 @@ export function animate(e, name, dt) {
     e.actions[e.animation].fadeOut(0.25);
     e.animation = name;
   }
-  e.mixer.update(dt);
+  // Past sifatda uzoqdagi askarlar kamroq yangilanadi (protsessor tejaladi).
+  e.skipped = (e.skipped ?? 0) + dt;
+  const interval = quality.simpleProps ? (e.far ? 0.15 : 0.05) : e.far ? 0.06 : 0;
+  if (e.skipped < interval) return;
+  e.mixer.update(e.skipped);
+  e.skipped = 0;
   // Qurol o'ng qo'lga ergashadi, stvoli doim oldinga qaraydi.
   e.group.updateMatrixWorld(true);
   e.hand.getWorldPosition(e.gun.position);
@@ -191,12 +197,23 @@ export class Enemies {
       }
 
       // Juda uzoqdagilar chizilmaydi.
-      e.group.visible = p.distanceTo(view) < 150;
+      const away = p.distanceTo(view);
+      e.group.visible = away < quality.soldierDistance;
+      e.far = away > 45;
 
       // Ko'rinayotgan eng yaqin o'yinchi, bo'lmasa shunchaki eng yaqini.
       const flat = (t) => Math.hypot(t.position.x - p.x, t.position.z - p.z);
       const ordered = [...players].sort((a, b) => flat(a) - flat(b));
-      const seen = ordered.find((t) => flat(t) < SIGHT && canSee(p, t));
+      // Ko'rish nurini har kadrda emas, sekundiga besh marta tekshiramiz.
+      // Yakka o'yinda o'yinchining raqami yo'q — 0 deb olinadi.
+      const idOf = (t) => t.id ?? 0;
+      e.look = (e.look ?? Math.random() * 0.2) - dt;
+      if (e.look <= 0) {
+        e.look = 0.2;
+        const found = ordered.find((t) => flat(t) < SIGHT && canSee(p, t));
+        e.seen = found ? idOf(found) : null;
+      }
+      const seen = ordered.find((t) => idOf(t) === e.seen);
       const player = seen ?? ordered[0];
       const sees = Boolean(seen);
       const dx = player ? player.position.x - p.x : 0;
@@ -233,7 +250,7 @@ export class Enemies {
           const chance = THREE.MathUtils.clamp(0.75 - dist / 70 - (player.moving ? 0.2 : 0), 0.1, 0.7);
           const hit = Math.random() < chance;
           const from = new THREE.Vector3(p.x, p.y + 1.35, p.z);
-          const to = target.clone();
+          const to = new THREE.Vector3(player.position.x, player.position.y + 1.4, player.position.z);
           if (!hit) {
             to.x += (Math.random() - 0.5) * 3;
             to.y += Math.random() * 1.5;
@@ -319,7 +336,9 @@ export class Enemies {
       p.z += (z - p.z) * blend;
       p.y = heightAt(p.x, p.z);
       e.group.rotation.set(0, ry, 0);
-      e.group.visible = p.distanceTo(view) < 150;
+      const away = p.distanceTo(view);
+      e.group.visible = away < quality.soldierDistance;
+      e.far = away > 45;
       e.pace = pace;
       if (e.group.visible) animate(e, PACES[pace] ?? 'Idle', dt);
     }
