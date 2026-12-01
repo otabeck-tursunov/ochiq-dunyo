@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { floorAt, resolveCollisions, WATER_LEVEL, HALF } from './world.js';
+import { floorAt, heightAt, raycastWorld, resolveCollisions, WATER_LEVEL, HALF } from './world.js';
+import { STANCES, STAND, LEAN_OFFSET, aimPoint } from './stance.js';
 
-const EYE = 1.7;
 const RADIUS = 0.45;
 
 export class Player {
@@ -23,7 +23,20 @@ export class Player {
     this.moving = false;
     this.sinceHit = 0;
     this.keys.clear();
+    this.stance = STAND;
+    this.eye = STANCES[STAND].eye;
+    this.lean = 0;
     this.syncCamera();
+  }
+
+  // Tugma qayta bosilsa o'rnidan turadi.
+  setStance(stance) {
+    this.stance = this.stance === stance ? STAND : stance;
+  }
+
+  // Dushman ko'radigan nuqta.
+  get aim() {
+    return aimPoint(this.stance, this.lean, this.yaw);
   }
 
   look(dx, dy, sensitivity) {
@@ -48,7 +61,8 @@ export class Player {
     }
 
     const sprint = k.has('ShiftLeft') && forward > 0 && !aiming;
-    let speed = sprint ? 11 : aiming ? 3.5 : 6.5;
+    if (sprint) this.stance = STAND;
+    let speed = (sprint ? 11 : aiming ? 3.5 : 6.5) * STANCES[this.stance].speed;
     if (this.position.y < WATER_LEVEL) speed *= 0.5;
 
     const sin = Math.sin(this.yaw);
@@ -64,9 +78,15 @@ export class Player {
     }
     resolveCollisions(this.position, RADIUS, this.position.y, this.colliders);
 
+    // O'tirgan yoki yotgan bo'lsa, Space avval o'rnidan turg'azadi.
     if (k.has('Space') && this.onGround) {
-      this.velocityY = 7.5;
-      this.onGround = false;
+      if (this.stance === STAND) {
+        this.velocityY = 7.5;
+        this.onGround = false;
+      } else {
+        this.stance = STAND;
+        k.delete('Space');
+      }
     }
     this.velocityY -= 20 * dt;
     this.position.y += this.velocityY * dt;
@@ -85,11 +105,24 @@ export class Player {
     this.sinceHit += dt;
     if (this.sinceHit > 6 && this.health > 0) this.health = Math.min(100, this.health + 6 * dt);
 
+    this.eye = THREE.MathUtils.damp(this.eye, STANCES[this.stance].eye, 10, dt);
+    const lean = (k.has('KeyE') ? 1 : 0) - (k.has('KeyQ') ? 1 : 0);
+    this.lean = THREE.MathUtils.damp(this.lean, sprint ? 0 : lean, 12, dt);
     this.syncCamera();
   }
 
   syncCamera() {
-    this.camera.position.set(this.position.x, this.position.y + EYE, this.position.z);
-    this.camera.rotation.set(this.pitch, this.yaw, 0, 'YXZ');
+    const eye = new THREE.Vector3(this.position.x, this.position.y + this.eye, this.position.z);
+    const lean = this.lean ?? 0;
+    if (Math.abs(lean) > 0.01) {
+      const side = new THREE.Vector3(Math.cos(this.yaw), 0, -Math.sin(this.yaw)).multiplyScalar(Math.sign(lean));
+      // Mo'ralaganda kamera devor ichiga kirmaydi.
+      const wanted = Math.abs(lean) * LEAN_OFFSET;
+      const free = raycastWorld(eye, side, wanted + 0.2, this.colliders) - 0.2;
+      eye.addScaledVector(side, Math.max(0, Math.min(wanted, free)));
+    }
+    eye.y = Math.max(eye.y, heightAt(eye.x, eye.z) + 0.2);
+    this.camera.position.copy(eye);
+    this.camera.rotation.set(this.pitch, this.yaw, -lean * 0.2, 'YXZ');
   }
 }

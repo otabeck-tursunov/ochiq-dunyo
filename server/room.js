@@ -47,7 +47,7 @@ export class Room {
     const player = {
       id: this.nextId++, name: cleanName(name), send, kills: 0, deaths: 0,
       x: 0, y: 0, z: 0, yaw: 0, pitch: 0, weapon: 0, car: null, heading: 0,
-      hp: 100, alive: true, respawnAt: 0, safeUntil: this.time + PROTECTION,
+      stance: 0, lean: 0, hp: 100, alive: true, respawnAt: 0, safeUntil: this.time + PROTECTION,
       lastHurt: -100, lastHeal: -100, budget: {},
     };
     const spawn = this.spawnPoint(player);
@@ -159,6 +159,8 @@ export class Room {
     player.pitch = number(data.pitch, 2);
     player.heading = number(data.heading, 1e6);
     if (index(data.weapon, WEAPONS.length)) player.weapon = data.weapon;
+    player.stance = index(data.stance, 3) ? data.stance : 0;
+    player.lean = number(data.lean, 1);
 
     let car = index(data.car, CARS) ? data.car : null;
     if (car !== null && [...this.players.values()].some((p) => p !== player && p.car === car)) {
@@ -254,7 +256,7 @@ export class Room {
     // Ixcham ko'rinish; tartibi src/net.js dagi bilan bir xil. Ismlar 'scores' xabarida.
     const players = [...this.players.values()].map((p) => [
       p.id, round(p.x), round(p.y), round(p.z), round(p.yaw), round(p.pitch),
-      p.weapon, p.car ?? -1, round(p.heading), Math.ceil(p.hp), p.alive ? 1 : 0,
+      p.weapon, p.car ?? -1, round(p.heading), Math.ceil(p.hp), p.alive ? 1 : 0, p.stance, round(p.lean),
     ]);
     this.broadcast({ t: 'snap', players });
   }

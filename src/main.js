@@ -10,6 +10,7 @@ import { initAudio, gunshot, beep } from './audio.js';
 import { Vehicles } from './vehicle.js';
 import { Missions } from './missions.js';
 import { Net } from './net.js';
+import { STANCES, STAND, CROUCH, PRONE, aimPoint } from './stance.js';
 import { quality, choice, level, saveChoice, simplify, createAutoScaler } from './quality.js';
 
 const renderer = new THREE.WebGLRenderer({ antialias: quality.antialias, powerPreference: 'high-performance' });
@@ -166,7 +167,7 @@ function playerShoot(def) {
   const origin = camera.position.clone();
   const forward = camera.getWorldDirection(new THREE.Vector3());
   const muzzle = weapons.flash.getWorldPosition(new THREE.Vector3());
-  const spread = def.spread * (weapons.aiming ? 0.35 : 1);
+  const spread = def.spread * (weapons.aiming ? 0.35 : 1) * STANCES[player.stance].spread;
   gunshot(0.28, def.pellets > 1 ? 0.35 : 0.16, def.pellets > 1 ? 1400 : 2600);
   const pvp = net && !net.coop;
   if (!net) enemies.alertNear(player.position, 45);
@@ -271,6 +272,8 @@ function toggleVehicle() {
     if (!vehicles.exit(player)) ui.message('Avval sekinlang', 1.2);
     else weapons.holder.visible = true;
   } else if (vehicles.enter(player)) {
+    player.stance = STAND;
+    player.lean = 0;
     weapons.holder.visible = false;
     weapons.trigger = false;
     weapons.aiming = false;
@@ -285,7 +288,7 @@ function runOver() {
   if (!car || Math.abs(car.speed) < 6) return;
   if (net && !net.coop) {
     for (const [target, remote] of net.remotes) {
-      if (!remote.data.alive || remote.data.car !== null || remote.group.position.distanceTo(car.group.position) > 2.4) continue;
+      if (!remote.data.alive || remote.data.car !== null || remote.at.distanceTo(car.group.position) > 2.4) continue;
       net.send({ t: 'hit', target, car: true });
     }
     return;
@@ -462,8 +465,10 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape') return pause();
   if (net && !net.alive) return;
   player.keys.add(e.code);
-  if (e.code === 'KeyE' && !e.repeat) toggleVehicle();
+  if (e.code === 'KeyF' && !e.repeat) toggleVehicle();
   if (vehicles.driving) return;
+  if (e.code === 'KeyC' && !e.repeat) player.setStance(CROUCH);
+  if (e.code === 'KeyZ' && !e.repeat) player.setStance(PRONE);
   if (e.code === 'KeyR' && weapons.reload()) beep(300, 0.06, 0.15);
   if (e.code.startsWith('Digit')) weapons.switchTo(Number(e.code.slice(5)) - 1);
 });
@@ -506,14 +511,14 @@ const NO_MISSIONS = { targets: [] };
 function team() {
   const list = [];
   if (net.alive) {
-    list.push({ id: net.id, position: player.position, moving: player.moving, driving: vehicles.driving !== null });
+    list.push({ id: net.id, position: player.position, moving: player.moving, driving: vehicles.driving !== null, aim: player.aim });
   }
   for (const [id, r] of net.remotes) {
     const d = r.data;
     if (!d.alive) continue;
     const position = new THREE.Vector3(d.x, d.y, d.z);
-    const moving = Math.hypot(d.x - r.group.position.x, d.z - r.group.position.z) > 0.06;
-    list.push({ id, position, moving, driving: d.car !== null });
+    const moving = Math.hypot(d.x - r.at.x, d.z - r.at.z) > 0.06;
+    list.push({ id, position, moving, driving: d.car !== null, aim: aimPoint(d.stance, d.lean, d.yaw) });
   }
   return list;
 }
@@ -567,7 +572,7 @@ function netStep(dt) {
     enemies,
     kills: enemies.list.filter((e) => e.health <= 0).length,
     missions: { description: `${missions.description}\nJamoa: ${names}`, targets: missions.targets },
-    mates: [...net.remotes.values()].filter((r) => r.data.alive).map((r) => r.group.position),
+    mates: [...net.remotes.values()].filter((r) => r.data.alive).map((r) => r.at),
   });
 }
 
@@ -594,7 +599,7 @@ function step(dt) {
       camera.updateMatrixWorld();
       playerShoot(shot);
       // Tepish o'q uchgandan keyin: o'q aynan nishonga boradi.
-      player.pitch += shot.recoil;
+      player.pitch += shot.recoil * STANCES[player.stance].spread;
     }
   }
   if (net) {

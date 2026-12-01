@@ -1,4 +1,5 @@
 import { CAMPS, HALF } from './world.js';
+import { STANCES } from './stance.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -53,6 +54,7 @@ export class UI {
     $('health-text').textContent = Math.ceil(player.health);
 
     const slot = weapons.current;
+    $('stance').textContent = STANCES[player.stance].name;
     const car = vehicles.driving;
     const reloading = weapons.reloading > 0 ? `${slot.def.name} — to'ldirilmoqda...` : slot.def.name;
     $('weapon-name').textContent = car ? 'Jip' : reloading;
@@ -60,7 +62,7 @@ export class UI {
     const scoped = !car && weapons.scoped;
     $('scope').style.display = scoped ? 'block' : 'none';
     $('crosshair').style.display = car || scoped ? 'none' : '';
-    $('prompt').textContent = car ? 'E — tushish' : vehicles.nearest(player.position) ? "E — jipga o'tirish" : '';
+    $('prompt').textContent = car ? 'F — tushish' : vehicles.nearest(player.position) ? "F — jipga o'tirish" : '';
 
     const left = CAMPS.map((_, i) => enemies.aliveInCamp(i));
     const cleared = left.filter((n) => n === 0).length;

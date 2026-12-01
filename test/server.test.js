@@ -55,6 +55,16 @@ test('band jipga ikkinchi o\'yinchi o\'tira olmaydi', () => {
   assert.ok(inbox[1].some((m) => m.t === 'eject'));
 });
 
+test('o\'tirish, yotish va mo\'ralash holati boshqalarga yetadi', () => {
+  const { room, a, inbox } = setup();
+  room.message(a.id, { t: 'state', stance: 2, lean: -5 });
+  room.tick(0.1);
+  const row = inbox[1].filter((m) => m.t === 'snap').pop().players.find((p) => p[0] === a.id);
+  assert.deepEqual(row.slice(11), [2, -1]);
+  room.message(a.id, { t: 'state', stance: 9 });
+  assert.equal(a.stance, 0);
+});
+
 test('xona to\'lganda yangi o\'yinchi qo\'shilmaydi', () => {
   const room = new Room();
   for (let i = 0; i < MAX_PLAYERS; i++) room.join('x', () => {});
@@ -78,7 +88,7 @@ test('haqiqiy WebSocket: ikki o\'yinchi bir-birini ko\'radi', async () => {
   try {
     const [first, second] = await Promise.all([connect('Bir'), connect('Ikki')]);
     assert.deepEqual([...first.socket.names].sort(), ['Bir', 'Ikki']);
-    assert.equal(first.message.players[0].length, 11);
+    assert.equal(first.message.players[0].length, 13);
     first.socket.close();
     second.socket.close();
     const response = await fetch(`http://localhost:${server.http.address().port}/..%2fpackage.json`);

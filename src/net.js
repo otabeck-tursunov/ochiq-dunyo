@@ -2,6 +2,7 @@
 import * as THREE from 'three';
 import { buildModel, animate, raySphere } from './enemies.js';
 import { floorAt, heightAt } from './world.js';
+import { PRONE, LEAN_OFFSET } from './stance.js';
 
 const SEND_EVERY = 1 / 15;
 
@@ -107,8 +108,8 @@ export class Net {
 
   snapshot(rows) {
     const seen = new Set();
-    for (const [id, x, y, z, yaw, pitch, weapon, car, heading, hp, alive] of rows) {
-      const p = { id, x, y, z, yaw, pitch, weapon, car: car < 0 ? null : car, heading, hp, alive: alive === 1 };
+    for (const [id, x, y, z, yaw, pitch, weapon, car, heading, hp, alive, stance, lean] of rows) {
+      const p = { id, x, y, z, yaw, pitch, weapon, car: car < 0 ? null : car, heading, hp, alive: alive === 1, stance, lean };
       if (p.id === this.id) {
         this.health = p.hp;
         continue;
@@ -116,9 +117,10 @@ export class Net {
       seen.add(p.id);
       let remote = this.remotes.get(p.id);
       if (!remote) {
-        remote = { ...buildModel(this.game.assets, this.game.gun), data: p, fall: 0 };
+        remote = { ...buildModel(this.game.assets, this.game.gun), data: p, fall: 0, at: new THREE.Vector3(p.x, p.y, p.z) };
         remote.group.position.set(p.x, p.y, p.z);
-        remote.group.add(nameTag(this.nameOf(p.id)));
+        remote.tag = nameTag(this.nameOf(p.id));
+        remote.group.add(remote.tag);
         this.game.scene.add(remote.group);
         this.remotes.set(p.id, remote);
       }
@@ -138,7 +140,8 @@ export class Net {
 
     for (const r of this.remotes.values()) {
       const d = r.data;
-      const p = r.group.position;
+      // r.at — o'yinchining haqiqiy joyi; model yotganda undan orqaroqqa suriladi.
+      const p = r.at;
       const dx = d.x - p.x;
       const dz = d.z - p.z;
       const distance = Math.hypot(dx, dz);
@@ -148,13 +151,24 @@ export class Net {
       const speed = distance > 12 ? 0 : distance * 14;
 
       r.fall = d.alive ? 0 : Math.min(r.fall + dt * 4, Math.PI / 2);
-      r.group.rotation.set(-r.fall, d.yaw + Math.PI, 0, 'YXZ');
+      const prone = d.alive && d.stance === PRONE && d.car === null;
+      r.stance = d.alive ? d.stance : 0;
+      r.group.rotation.set(prone ? Math.PI / 2 : -r.fall, d.yaw + Math.PI, prone ? 0 : d.lean * 0.25, 'YXZ');
+      r.group.position.copy(p);
+      if (prone) {
+        // Boshi o'yinchi turgan joydan sal oldinda, oyoqlari orqada.
+        r.group.position.x += Math.sin(d.yaw) * 1.2;
+        r.group.position.z += Math.cos(d.yaw) * 1.2;
+        r.group.position.y += 0.2;
+      }
+      r.tag.position.set(0, prone ? 1 : d.stance === 1 ? 1.75 : 2.25, prone ? -0.8 : 0);
       r.group.visible = d.car === null;
       if (d.car !== null && vehicles.list[d.car] !== vehicles.driving) {
         driven.add(d.car);
         vehicles.drive(d.car, p.x, p.z, d.heading, dt);
       }
-      if (r.group.visible && d.alive) animate(r, speed > 8 ? 'Run' : speed > 0.8 ? 'Walk' : 'Idle', dt);
+      const moving = prone || r.stance === 1 ? 'Idle' : speed > 8 ? 'Run' : speed > 0.8 ? 'Walk' : 'Idle';
+      if (r.group.visible && d.alive) animate(r, moving, dt);
     }
     vehicles.list.forEach((v, i) => (v.remote = driven.has(i)));
 
@@ -172,6 +186,8 @@ export class Net {
       weapon: weapons.index,
       car: car ? vehicles.list.indexOf(car) : null,
       heading: car ? car.heading : 0,
+      stance: player.stance,
+      lean: Math.round(player.lean * 100) / 100,
     });
   }
 
@@ -181,12 +197,22 @@ export class Net {
     const center = new THREE.Vector3();
     for (const [id, r] of this.remotes) {
       if (!r.data.alive) continue;
-      const p = r.group.position;
-      const spheres = r.data.car === null
-        ? [[1.66, 0.2, true], [1.18, 0.42, false], [0.5, 0.34, false]]
-        : [[1.5, 0.9, false]];
-      for (const [y, radius, head] of spheres) {
-        const t = raySphere(origin, dir, center.set(p.x, p.y + y, p.z), radius);
+      const p = r.at;
+      const { yaw, stance, lean, car } = r.data;
+      // [balandlik, radius, bosh, oldinga, yonga]
+      const side = lean * LEAN_OFFSET;
+      const spheres = car !== null
+        ? [[1.5, 0.9, false, 0, 0]]
+        : [
+          [[1.66, 0.2, true, 0, side], [1.18, 0.42, false, 0, side * 0.5], [0.5, 0.34, false, 0, 0]],
+          [[1.2, 0.2, true, 0.1, side], [0.8, 0.4, false, 0, side * 0.5], [0.3, 0.34, false, 0, 0]],
+          [[0.35, 0.2, true, 0.45, 0], [0.3, 0.34, false, -0.15, 0], [0.25, 0.3, false, -0.8, 0]],
+        ][stance] ?? [];
+      const sin = Math.sin(yaw);
+      const cos = Math.cos(yaw);
+      for (const [y, radius, head, front, right] of spheres) {
+        center.set(p.x - sin * front + cos * right, p.y + y, p.z - cos * front - sin * right);
+        const t = raySphere(origin, dir, center, radius);
         if (t !== null && t < maxDistance && (!best || t < best.distance)) best = { id, distance: t, head };
       }
     }

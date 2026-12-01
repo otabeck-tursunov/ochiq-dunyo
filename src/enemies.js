@@ -7,6 +7,10 @@ const PER_CAMP = 6;
 const SIGHT = 55;
 const SHOOT_RANGE = 40;
 const PACES = ['Idle', 'Walk', 'Run'];
+const STANDING = { height: 1.4, dx: 0, dz: 0, hidden: 0 };
+// O'tirish uchun suyaklar burilishi (radian, mahalliy X o'qi bo'yicha).
+const CROUCH_BONES = { LeftUpLeg: -1.15, RightUpLeg: -0.35, LeftLeg: 1.7, RightLeg: 1.75, Spine: 0.3 };
+const CROUCH_DROP = 0.45;
 
 const gunMetal = new THREE.MeshStandardMaterial({ color: 0x1d1f21, roughness: 0.4, metalness: 0.8 });
 
@@ -48,8 +52,22 @@ export function animate(e, name, dt) {
   e.skipped = (e.skipped ?? 0) + dt;
   const interval = quality.simpleProps ? (e.far ? 0.15 : 0.05) : e.far ? 0.06 : 0;
   if (e.skipped < interval) return;
+  // Oldingi kadrda qo'shilgan burilishni olib tashlaymiz — to'planib ketmasin.
+  for (const [bone, original] of e.posed ?? []) bone.quaternion.copy(original);
+  e.posed = null;
   e.mixer.update(e.skipped);
   e.skipped = 0;
+  const crouching = e.stance === 1;
+  e.body.position.y = crouching ? -CROUCH_DROP : 0;
+  if (crouching) {
+    e.posed = [];
+    for (const [name, angle] of Object.entries(CROUCH_BONES)) {
+      const bone = e.body.getObjectByName(`mixamorig${name}`) ?? e.body.getObjectByName(`mixamorig:${name}`);
+      if (!bone) continue;
+      e.posed.push([bone, bone.quaternion.clone()]);
+      bone.rotateX(angle);
+    }
+  }
   // Qurol o'ng qo'lga ergashadi, stvoli doim oldinga qaraydi.
   e.group.updateMatrixWorld(true);
   e.hand.getWorldPosition(e.gun.position);
@@ -182,7 +200,8 @@ export class Enemies {
 
     const canSee = (p, player) => {
       eye.set(p.x, p.y + 1.65, p.z);
-      target.set(player.position.x, player.position.y + 1.4, player.position.z);
+      const aim = player.aim ?? STANDING;
+      target.set(player.position.x + aim.dx, player.position.y + aim.height, player.position.z + aim.dz);
       dir.subVectors(target, eye);
       const len = dir.length();
       dir.divideScalar(len);
@@ -247,10 +266,12 @@ export class Enemies {
         e.cooldown -= dt;
         if (sees && dist < SHOOT_RANGE && e.cooldown <= 0) {
           e.cooldown = 0.7 + Math.random() * 0.9;
-          const chance = THREE.MathUtils.clamp(0.75 - dist / 70 - (player.moving ? 0.2 : 0), 0.1, 0.7);
+          const aim = player.aim ?? STANDING;
+          // O'tirgan yoki yotgan nishonga tegish qiyinroq.
+          const chance = THREE.MathUtils.clamp(0.75 - dist / 70 - (player.moving ? 0.2 : 0) - aim.hidden, 0.07, 0.7);
           const hit = Math.random() < chance;
           const from = new THREE.Vector3(p.x, p.y + 1.35, p.z);
-          const to = new THREE.Vector3(player.position.x, player.position.y + 1.4, player.position.z);
+          const to = new THREE.Vector3(player.position.x + aim.dx, player.position.y + aim.height, player.position.z + aim.dz);
           if (!hit) {
             to.x += (Math.random() - 0.5) * 3;
             to.y += Math.random() * 1.5;

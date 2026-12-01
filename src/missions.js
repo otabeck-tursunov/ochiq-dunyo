@@ -42,7 +42,7 @@ export class Missions {
     return [
       {
         title: 'Transport',
-        text: 'Yoningizdagi jipga o\'tiring (E)',
+        text: 'Yoningizdagi jipga o\'tiring (F)',
         targets: () => vehicles.list.slice(0, 1).map((v) => v.group.position),
         update: () => team().some((p) => p.driving),
       },
