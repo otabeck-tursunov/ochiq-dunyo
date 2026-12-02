@@ -171,7 +171,12 @@ export class Room {
     if (data.t === 'world' && data.w && typeof data.w === 'object') {
       this.broadcast({ t: 'world', w: data.w }, player.id);
     } else if (data.t === 'event') {
-      this.broadcast({ t: 'event', text: String(data.text).slice(0, 100) }, player.id);
+      // Mukofot faqat ma'lum maydonlardan iborat bo'ladi.
+      const r = data.reward;
+      const reward = r && typeof r === 'object'
+        ? { heal: Boolean(r.heal), ammo: Boolean(r.ammo), ...(index(r.weapon, WEAPONS.length) ? { weapon: r.weapon } : {}) }
+        : undefined;
+      this.broadcast({ t: 'event', text: String(data.text).slice(0, 140), reward }, player.id);
     } else if (data.t === 'enemyShot') {
       this.enemyShot(data);
     } else if (data.t === 'victory' && !this.restartAt) {

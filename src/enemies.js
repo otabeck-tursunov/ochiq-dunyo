@@ -1,9 +1,13 @@
 import * as THREE from 'three';
 import { clone as cloneSkinned } from 'three/addons/utils/SkeletonUtils.js';
 import { quality } from './quality.js';
+import { VILLAGES } from './villages.js';
 import { CAMPS, heightAt, resolveCollisions, raycastWorld } from './world.js';
 
 const PER_CAMP = 6;
+const GUARDS = [1, 2, 3]; // soqchilari bor qishloqlar (Markaz — bo'sh)
+const PER_VILLAGE = 4;
+const RESERVE = 8; // hujum to'lqinlari uchun zaxira askarlar
 const SIGHT = 55;
 const SHOOT_RANGE = 40;
 const PACES = ['Idle', 'Walk', 'Run'];
@@ -103,25 +107,99 @@ export class Enemies {
     CAMPS.forEach((camp, campIndex) => {
       for (let i = 0; i < PER_CAMP; i++) {
         const angle = (i / PER_CAMP) * Math.PI * 2;
-        const model = buildModel(this.assets, this.gunTemplate);
-        const { group } = model;
-        const home = new THREE.Vector3(camp.x + Math.cos(angle) * 14, 0, camp.z + Math.sin(angle) * 14);
-        group.position.copy(home).setY(heightAt(home.x, home.z));
-        this.scene.add(group);
-        this.list.push({
-          ...model,
-          home,
-          campIndex,
-          goal: home.clone(),
-          health: 100,
-          cooldown: 1 + Math.random(),
-          alert: 0,
-          wait: Math.random() * 3,
-          dying: 0,
-          strafe: Math.random() < 0.5 ? -1 : 1,
-        });
+        const soldier = this.add(new THREE.Vector3(camp.x + Math.cos(angle) * 14, 0, camp.z + Math.sin(angle) * 14), { campIndex });
+        // Sharq lagerdagi uchta ofitser: chidamliroq, qizg'ish kiyimda.
+        if (campIndex === 1 && i % 2 === 0) {
+          soldier.officer = true;
+          soldier.health = 150;
+          this.tint(soldier, 0xff9a85);
+        }
       }
     });
+    GUARDS.forEach((v) => {
+      const village = VILLAGES[v];
+      for (let i = 0; i < PER_VILLAGE; i++) {
+        const angle = (i / PER_VILLAGE) * Math.PI * 2 + 0.7;
+        this.add(new THREE.Vector3(village.x + Math.cos(angle) * 17, 0, village.z + Math.sin(angle) * 17), { campIndex: -1, village: v });
+      }
+    });
+    // Zaxira askarlar: boshida yo'q, missiya to'lqinlarida paydo bo'ladi.
+    for (let i = 0; i < RESERVE; i++) {
+      const soldier = this.add(new THREE.Vector3(0, 0, 0), { campIndex: -1, reserve: true, health: 0, dying: 9 });
+      soldier.group.visible = false;
+    }
+  }
+
+  add(home, extra) {
+    const model = buildModel(this.assets, this.gunTemplate);
+    const { group } = model;
+    group.position.copy(home).setY(heightAt(home.x, home.z));
+    this.scene.add(group);
+    const soldier = {
+      ...model,
+      home,
+      goal: home.clone(),
+      health: 100,
+      cooldown: 1 + Math.random(),
+      alert: 0,
+      wait: Math.random() * 3,
+      dying: 0,
+      strafe: Math.random() < 0.5 ? -1 : 1,
+      ...extra,
+    };
+    this.list.push(soldier);
+    return soldier;
+  }
+
+  tint(soldier, color) {
+    const factor = new THREE.Color(color);
+    soldier.body.traverse((o) => {
+      if (!o.isMesh) return;
+      o.material = o.material.clone();
+      o.material.color.multiply(factor);
+    });
+  }
+
+  aliveInVillage(index) {
+    return this.list.filter((e) => e.village === index && e.health > 0).length;
+  }
+
+  officers() {
+    return this.list.filter((e) => e.officer && e.health > 0);
+  }
+
+  // Zaxiradan n ta askar markaz atrofida paydo bo'lib, o'yinchilarga hujum qiladi.
+  activateWave(n, center, radius = 34) {
+    let count = 0;
+    for (const e of this.list) {
+      if (count >= n) break;
+      if (!e.reserve || e.health > 0) continue;
+      let placed = false;
+      for (let k = 0; k < 14 && !placed; k++) {
+        const angle = Math.random() * Math.PI * 2;
+        const x = center.x + Math.cos(angle) * radius;
+        const z = center.z + Math.sin(angle) * radius;
+        if (heightAt(x, z) < -0.5) continue;
+        e.group.position.set(x, heightAt(x, z), z);
+        e.home.set(center.x, 0, center.z);
+        e.goal.copy(e.home);
+        placed = true;
+      }
+      if (!placed) continue;
+      Object.assign(e, { health: 100, dying: 0, alert: 30, hunt: true, cooldown: 1.6 });
+      e.group.rotation.set(0, 0, 0);
+      e.group.visible = true;
+      count++;
+    }
+    return count;
+  }
+
+  clearWave() {
+    for (const e of this.list) {
+      if (!e.reserve || e.health <= 0) continue;
+      Object.assign(e, { health: 0, dying: 9, hunt: false });
+      e.group.visible = false;
+    }
   }
 
   aliveInCamp(campIndex) {
@@ -243,6 +321,8 @@ export class Enemies {
       if (sees) e.alert = 6;
       else e.alert -= dt;
       if (!player) e.alert = 0;
+      // Hujum to'lqinidagi askarlar o'yinchini to'xtovsiz qidiradi.
+      else if (e.hunt) e.alert = Math.max(e.alert, 5);
 
       let moveX = 0;
       let moveZ = 0;

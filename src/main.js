@@ -57,11 +57,14 @@ const missions = new Missions(scene, {
   team: () => (net?.coop ? team() : [{ position: player.position, driving: vehicles.driving !== null }]),
   vehicles,
   enemies,
-  message(text) {
-    ui.message(text, 3);
-    if (net?.coop && net.host) net.send({ t: 'event', text });
+  // Missiya xabari va mukofoti: hamma o'yinchida bir vaqtda.
+  announce(text, reward) {
+    ui.message(text, 5.5);
+    if (reward) applyReward(reward);
+    if (net?.coop && net.host) net.send({ t: 'event', text, reward });
   },
   sound: () => beep(660, 0.1, 0.3),
+  hasPrimary: () => Boolean(weapons.slots[0] || weapons.slots[1]),
 });
 simplify(scene);
 
@@ -81,6 +84,20 @@ let worldTimer = 0; // co-op: holatni yuborish vaqti
 let worldCount = 0;
 let victorySent = false;
 let lastFrame = performance.now();
+
+// Missiya mukofoti: sog'liq, o'q-dori va/yoki yangi qurol.
+function applyReward({ heal, ammo, weapon }) {
+  if (heal) {
+    if (net) net.send({ t: 'heal' });
+    player.health = 100;
+  }
+  if (ammo) weapons.addAmmo();
+  if (weapon !== undefined) {
+    const old = weapons.give(weapon, WEAPONS[weapon].mag);
+    if (old) dropWeapon(old);
+  }
+  beep(880, 0.08, 0.2);
+}
 
 // Ustidan yurilganda dori va o'q-dori o'zi olinadi.
 function touchLoot(item) {
@@ -210,6 +227,7 @@ function onKill(enemy) {
 }
 
 function checkCamp(index) {
+  if (!CAMPS[index]) return;
   if (enemies.aliveInCamp(index) === 0 && !clearedCamps.has(index)) {
     clearedCamps.add(index);
     CAMPS[index].flag.material.color.set(0x2fbf5a);
@@ -251,6 +269,7 @@ function respawn() {
   weapons.reset();
   vehicles.reset();
   enemies.calm();
+  missions.restartTransient();
   ui.reset();
 }
 
@@ -307,7 +326,7 @@ function play() {
     else respawn();
   }
   if (!started && !net) restart();
-  if (state !== 'paused' && !net) ui.message('Sariq ustun va halqa — missiya nishoni', 4);
+  if (state !== 'paused' && !net) ui.message(missions.briefing(), 7);
   started = true;
   weapons.holder.visible = !vehicles.driving;
   state = 'playing';
@@ -403,9 +422,10 @@ const netEvents = {
     const enemy = enemies.list[i];
     if (net.host && enemy) enemies.damage(enemy, damage);
   },
-  notice(text) {
-    ui.message(text, 3);
+  notice(text, reward) {
+    ui.message(text, 5.5);
     beep(660, 0.1, 0.3);
+    if (reward) applyReward(reward);
   },
   reset() {
     releaseInput();
@@ -617,7 +637,7 @@ function netStep(dt) {
   ui.update(dt, {
     ...base,
     enemies,
-    kills: enemies.list.filter((e) => e.health <= 0).length,
+    kills: enemies.list.filter((e) => !e.reserve && e.health <= 0).length,
     missions: { description: `${missions.description}\nJamoa: ${names}`, targets: missions.targets },
     mates: [...net.remotes.values()].filter((r) => r.data.alive).map((r) => r.at),
   });

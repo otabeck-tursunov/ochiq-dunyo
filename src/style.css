@@ -7,7 +7,7 @@ canvas { display: block; }
 #crosshair { position: absolute; left: 50%; top: 50%; width: 6px; height: 6px; margin: -3px; border-radius: 50%; background: #fff; box-shadow: 0 0 0 1px #0008; }
 #hitmarker { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); font-size: 26px; opacity: 0; }
 #damage { position: absolute; inset: 0; box-shadow: inset 0 0 140px 50px #c00; opacity: 0; }
-#objective { position: absolute; left: 20px; top: 20px; font-size: 16px; line-height: 1.5; white-space: pre-line; }
+#objective { position: absolute; left: 20px; top: 20px; max-width: 380px; font-size: 16px; line-height: 1.5; white-space: pre-line; }
 #minimap { position: absolute; right: 20px; top: 20px; border-radius: 50%; border: 2px solid #fff8; }
 #health { position: absolute; left: 20px; bottom: 20px; width: 260px; height: 24px; background: #0008; border: 1px solid #fff6; }
 #health-bar { height: 100%; background: #3fbf5a; }
@@ -18,7 +18,7 @@ canvas { display: block; }
 #stance { position: absolute; left: 20px; bottom: 52px; font-size: 16px; font-weight: 700; }
 #slots { position: absolute; right: 20px; bottom: 90px; font-size: 14px; line-height: 1.6; text-align: right; white-space: pre; opacity: 0.9; }
 #prompt { position: absolute; width: 100%; bottom: 70px; text-align: center; font-size: 18px; font-weight: 700; }
-#message { position: absolute; width: 100%; top: 28%; text-align: center; font-size: 24px; font-weight: 700; }
+#message { position: absolute; width: 100%; top: 24%; text-align: center; font-size: 24px; font-weight: 700; line-height: 1.4; white-space: pre-line; }
 
 /* Snayper optik nishoni: dumaloq oyna, atrofi qora, o'rtada chiziqlar. */
 #scope { display: none; position: absolute; left: 50%; top: 50%; width: 80vmin; height: 80vmin; transform: translate(-50%, -50%); border-radius: 50%; border: 3px solid #000; box-shadow: 0 0 0 100vmax #000; }

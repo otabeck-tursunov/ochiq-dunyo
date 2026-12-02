@@ -99,7 +99,7 @@ export class Net {
     else if (m.t === 'world') events.world(m.w);
     else if (m.t === 'enemyShot') events.enemyShot(m);
     else if (m.t === 'enemyHit') events.enemyHit(m);
-    else if (m.t === 'event') events.notice(m.text);
+    else if (m.t === 'event') events.notice(m.text, m.reward);
     else if (m.t === 'reset') events.reset();
     else if (m.t === 'scores') {
       this.scores = m.list;
