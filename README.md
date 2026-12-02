@@ -24,6 +24,7 @@ o'yinchi belgilaydi. Bir xonada 8 kishigacha.
   yonida 5 soniyada tiriladi. Dushmanlarni birinchi kirgan o'yinchining (host) kompyuteri hisoblaydi;
   u chiqsa, boshqa o'yinchi host bo'ladi.
 - **Bir-biriga qarshi:** birinchi bo'lib 15 ta raqibni yo'q qilgan g'olib.
+- **Arena:** devor bilan o'ralgan maydonda ikki jamoa (Qizil va Ko'k) jangi, jamoa hisobi 20 gacha. Jip yo'q, qurollar 20 soniyada qaytadi.
 
 Bitta Wi-Fi tarmog'ida: sizda `npm start` ishlab tursin, boshqalar `http://SIZNING-IP:8080` ni ochadi.
 

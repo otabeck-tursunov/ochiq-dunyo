@@ -28,6 +28,7 @@ export function buildModel(assets, gunTemplate) {
     }
   });
   const gun = gunTemplate.clone();
+  gun.rotation.y = Math.PI;
   group.add(body, gun);
 
   const mixer = new THREE.AnimationMixer(body);

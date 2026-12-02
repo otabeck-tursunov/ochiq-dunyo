@@ -1,15 +1,20 @@
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { createWorld, raycastWorld, heightAt, CAMPS } from './world.js';
 import { Player } from './player.js';
-import { Weapons, buildGuns } from './weapons.js';
-import { loadAssets, withShadows } from './assets.js';
+import { Weapons } from './weapons.js';
+import { buildGuns, bakeGun } from './gunModels.js';
+import { Loot, itemName } from './loot.js';
+import { WEAPONS, AMMO } from './weaponData.js';
+import { TEAMS } from './arenaData.js';
+import { loadAssets } from './assets.js';
 import { Enemies } from './enemies.js';
 import { UI } from './ui.js';
 import { initAudio, gunshot, beep } from './audio.js';
 import { Vehicles } from './vehicle.js';
 import { Missions } from './missions.js';
 import { Net } from './net.js';
+import { createMenu } from './menu.js';
+import { settings } from './settings.js';
 import { STANCES, STAND, CROUCH, PRONE, aimPoint } from './stance.js';
 import { quality, choice, level, saveChoice, simplify, createAutoScaler } from './quality.js';
 
@@ -25,11 +30,14 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(75, innerWidth / innerHeight, 0.05, quality.viewDistance);
 scene.add(camera);
 
-const playButton = document.getElementById('play');
-const assets = await loadAssets((part) => {
-  playButton.textContent = `YUKLANMOQDA ${Math.round(part * 100)}%`;
-}).catch((error) => {
-  playButton.textContent = 'YUKLAB BO\'LMADI';
+// Menyu darhol ko'rinadi; resurslar yuklanguncha tugmalar yopiq turadi.
+const menu = createMenu({
+  solo: () => play(),
+  join: (options) => joinOnline(options),
+  invite: () => inviteLink(),
+});
+const assets = await loadAssets((part) => menu.progress(part)).catch((error) => {
+  menu.failed();
   throw error;
 });
 // Model materiallari ulardan nusxa olinishidan oldin soddalashtiriladi.
@@ -37,10 +45,12 @@ for (const model of Object.values(assets.models)) simplify(model);
 simplify(assets.soldier.scene);
 const guns = buildGuns(assets);
 guns.forEach(simplify);
+// Boshqalar va dushmanlar qo'lidagi yengil (birlashtirilgan) nusxalar.
+const heldGuns = guns.map(bakeGun);
 const world = createWorld(scene, assets);
 const player = new Player(camera, world.colliders);
 const weapons = new Weapons(camera, guns);
-const enemies = new Enemies(scene, world.colliders, assets, guns[0]);
+const enemies = new Enemies(scene, world.colliders, assets, heldGuns[0]);
 const ui = new UI();
 const vehicles = new Vehicles(scene, world.colliders);
 const missions = new Missions(scene, {
@@ -55,17 +65,15 @@ const missions = new Missions(scene, {
 });
 simplify(scene);
 
-const qualitySelect = document.getElementById('quality');
-const names = { low: 'Past', medium: "O'rta", high: 'Yuqori' };
-qualitySelect.options[0].textContent = choice === 'auto' ? `Avto (${names[level]})` : 'Avto';
-qualitySelect.value = choice;
-qualitySelect.addEventListener('change', () => saveChoice(qualitySelect.value));
 const autoScale = createAutoScaler(renderer);
 
 let state = 'menu'; // menu | playing | paused | dead | over
+let started = false; // o'yinga kamida bir marta kirilganmi
+let roomCode = '';
+weapons.holder.visible = false; // menyuda qurol ko'rinmaydi
 let kills = 0;
 let tracers = [];
-let pickups = [];
+const loot = new Loot(scene, guns);
 let clearedCamps = new Set();
 let lookIdle = 0; // sichqoncha qimirlamagan vaqt
 let net = null; // multiplayerda server bilan aloqa
@@ -74,73 +82,51 @@ let worldCount = 0;
 let victorySent = false;
 let lastFrame = performance.now();
 
-// Dori qutisi (qizil xochli) yoki o'q-dori sandig'i
-function pickupModel(kind) {
-  if (kind === 'ammo') {
-    if (quality.simpleProps) {
-      const box = new THREE.Group();
-      box.add(new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.4), new THREE.MeshLambertMaterial({ color: 0x4d5a2c })));
-      return box;
-    }
-    const crate = withShadows(assets.models.crate.clone());
-    crate.scale.setScalar(0.6);
-    return crate;
+// Ustidan yurilganda dori va o'q-dori o'zi olinadi.
+function touchLoot(item) {
+  if (item.kind === 'medkit' && player.health >= 100) return;
+  if (net) {
+    if (item.asked > performance.now()) return;
+    item.asked = performance.now() + 1000;
+    net.send({ t: 'take', i: item.i });
+    return;
   }
-  const group = new THREE.Group();
-  const white = new THREE.MeshStandardMaterial({ color: 0xe8e8e2, roughness: 0.5 });
-  const red = new THREE.MeshStandardMaterial({ color: 0xc41c1c, roughness: 0.5, emissive: 0x3a0000 });
-  group.add(new THREE.Mesh(new RoundedBoxGeometry(0.62, 0.4, 0.42, 3, 0.06), white));
-  for (const z of [-0.215, 0.215]) {
-    for (const [w, h] of [[0.26, 0.08], [0.08, 0.26]]) {
-      const bar = new THREE.Mesh(new THREE.BoxGeometry(w, h, 0.01), red);
-      bar.position.z = z;
-      group.add(bar);
-    }
-  }
-  return simplify(withShadows(group));
+  grant(item);
+  loot.consume(item);
 }
 
-// Dori va o'q qutilari
-function createPickups() {
-  for (const p of pickups) scene.remove(p.mesh);
-  pickups = [];
-  const spots = CAMPS.flatMap((c) => [
-    { kind: 'health', x: c.x - 3, z: c.z - 3 },
-    { kind: 'ammo', x: c.x + 3, z: c.z + 3 },
-  ]);
-  spots.push({ kind: 'ammo', x: 6, z: -6 }, { kind: 'health', x: -6, z: -6 });
-  for (const s of spots) {
-    const mesh = pickupModel(s.kind);
-    mesh.position.set(s.x, heightAt(s.x, s.z) + 0.55, s.z);
-    scene.add(mesh);
-    pickups.push({ kind: s.kind, mesh, respawn: 0 });
+function grant(item) {
+  if (item.kind === 'weapon') {
+    const old = weapons.give(item.id, item.amount);
+    if (old) dropWeapon(old);
+    ui.message(`${itemName(item)} olindi`, 1.2);
+  } else if (item.kind === 'ammo') {
+    weapons.addAmmo(item.id, item.amount);
+    ui.message(`${AMMO[item.id].name} +${item.amount}`, 1.2);
+  } else {
+    net?.send({ t: 'heal' });
+    player.health = Math.min(100, player.health + 40);
+    ui.message('+40 sog\'liq', 1.2);
   }
+  beep(880, 0.08, 0.12);
 }
 
-function updatePickups(dt) {
-  for (const p of pickups) {
-    // Uzoqdagi qutilar chizilmaydi (yig'ilganlari ham).
-    p.mesh.children.forEach((c) => (c.visible = p.mesh.position.distanceTo(player.position) < 70));
-    if (!p.mesh.visible) {
-      p.respawn -= dt;
-      if (p.respawn <= 0) p.mesh.visible = true;
-      continue;
-    }
-    p.mesh.rotation.y += dt * 2;
-    const near = Math.hypot(p.mesh.position.x - player.position.x, p.mesh.position.z - player.position.z) < 1.4;
-    if (!near || (p.kind === 'health' && player.health >= 100)) continue;
-    if (p.kind === 'health') {
-      net?.send({ t: 'heal' });
-      player.health = Math.min(100, player.health + 40);
-      ui.message('+40 sog\'liq', 1.2);
-    } else {
-      weapons.addAmmo();
-      ui.message('O\'q-dori olindi', 1.2);
-    }
-    beep(880, 0.08, 0.12);
-    p.mesh.visible = false;
-    p.respawn = 30;
+// Tashlangan qurol oyoq ostiga tushadi.
+function dropWeapon({ id, ammo }) {
+  const position = player.position;
+  if (net) net.send({ t: 'drop', item: { id, amount: ammo, x: position.x, y: position.y, z: position.z } });
+  else loot.drop({ kind: 'weapon', id, amount: ammo }, position);
+}
+
+function takeWeapon() {
+  const item = loot.nearestWeapon(player.position);
+  if (!item || vehicles.driving) return false;
+  if (net) net.send({ t: 'take', i: item.i });
+  else {
+    loot.remove(item.i);
+    grant(item);
   }
+  return true;
 }
 
 function addTracer(from, to, color) {
@@ -168,7 +154,7 @@ function playerShoot(def) {
   const forward = camera.getWorldDirection(new THREE.Vector3());
   const muzzle = weapons.flash.getWorldPosition(new THREE.Vector3());
   const spread = def.spread * (weapons.aiming ? 0.35 : 1) * STANCES[player.stance].spread;
-  gunshot(0.28, def.pellets > 1 ? 0.35 : 0.16, def.pellets > 1 ? 1400 : 2600);
+  gunshot(def.type === 'smg' || def.type === 'pistol' ? 0.2 : 0.3, def.pellets > 1 ? 0.35 : def.type === 'sniper' ? 0.3 : 0.15, def.pellets > 1 ? 1400 : 2600);
   const pvp = net && !net.coop;
   if (!net) enemies.alertNear(player.position, 45);
   else if (net.coop && net.host) enemies.alertNear(player.position, 45);
@@ -206,7 +192,7 @@ function playerShoot(def) {
   }
 
   if (!net) return;
-  const weapon = weapons.index;
+  const weapon = weapons.current.id;
   net.send({ t: 'shot', from: muzzle.toArray(), to: ends });
   for (const [target, count] of targets) net.send({ t: 'hit', target, weapon, ...count });
   for (const [enemy, damage] of wounds) woundEnemy(enemy, damage);
@@ -245,13 +231,14 @@ function enemyShot(from, to, hit, damage) {
 }
 
 function restart() {
+  player.inArena = false;
   player.reset();
   weapons.reset();
   enemies.reset();
   vehicles.reset();
   missions.reset();
   ui.reset();
-  createPickups();
+  loot.reset(Math.floor(Math.random() * 1e9));
   kills = 0;
   victorySent = false;
   clearedCamps = new Set();
@@ -318,42 +305,77 @@ function play() {
   if (!net && (state === 'over' || state === 'dead')) {
     if (state === 'over') restart();
     else respawn();
-    weapons.holder.visible = true;
   }
+  if (!started && !net) restart();
   if (state !== 'paused' && !net) ui.message('Sariq ustun va halqa — missiya nishoni', 4);
-  document.getElementById('online').classList.add('hidden');
+  started = true;
+  weapons.holder.visible = !vehicles.driving;
   state = 'playing';
+  menu.hide();
   ui.showGame();
+  player.syncCamera();
   lockPointer();
 }
+
+const modeLabel = () => (net.coop ? 'Birgalikda' : net.arena ? 'Arena' : 'Hamma hammaga');
+const roomLines = () => [`Rejim: ${modeLabel()}`, `Xona kodi: ${roomCode}`, ...(net.arena ? [`Jamoangiz: ${TEAMS[net.team].name}`] : [])];
 
 function pause() {
   if (state !== 'playing') return;
   state = 'paused';
   releaseInput();
-  ui.showMenu('Pauza', 'DAVOM ETISH');
+  menu.showPause({ title: 'PAUZA', lines: net ? roomLines() : [], label: 'DAVOM ETISH', run: play, invite: Boolean(net) });
 }
 
 function end(text) {
   state = 'over';
   releaseInput();
   document.exitPointerLock();
-  ui.showMenu(`${text} Yo'q qilingan dushmanlar: ${kills}`, 'QAYTADAN');
+  menu.showPause({
+    title: "G'ALABA",
+    lines: [text.replace(/^G'ALABA!\s*/, ''), `Yo'q qilingan dushmanlar: ${kills}`],
+    label: "QAYTADAN O'YNASH",
+    run: play,
+  });
 }
 
 function die() {
   state = 'dead';
   releaseInput();
   document.exitPointerLock();
-  ui.showMenu("Siz halok bo'ldingiz. Missiya saqlanib qoldi.", 'DAVOM ETISH');
+  menu.showPause({ title: "HALOK BO'LDINGIZ", lines: ['Missiya saqlanib qoldi.'], label: 'TIRILISH', run: play });
+}
+
+// Do'stlarga yuboriladigan havola: kirganda xona va rejim oldindan tanlangan bo'ladi.
+function inviteLink() {
+  if (!net) return location.href;
+  const mode = net.coop ? 'coop' : net.arena ? 'arena' : 'pvp';
+  return `${location.origin}${location.pathname}?room=${encodeURIComponent(roomCode)}&mode=${mode}`;
 }
 
 // Serverdan keladigan hodisalar.
 const netEvents = {
+  loot({ seed, taken, drops }) {
+    loot.reset(seed, net.arena);
+    for (const i of taken) loot.setTaken(i, true);
+    for (const item of drops) loot.add(item);
+  },
+  taken(i, mine) {
+    const item = loot.items.get(i);
+    if (!item) return;
+    if (mine) grant(item);
+    // Tashlangan narsa butunlay yo'qoladi, joyidagi keyin qaytadi.
+    if (i >= 1000) loot.remove(i);
+    else loot.setTaken(i, true);
+  },
+  returned: (i) => loot.setTaken(i, false),
+  dropped: (item) => loot.add(item),
   spawn(spawn) {
     vehicles.release();
     player.reset();
     player.position.copy(net.floorPosition(spawn));
+    // Arenada maydon markaziga qarab tiriladi.
+    if (net.arena) player.yaw = net.team === 0 ? Math.PI : 0;
     player.syncCamera();
     weapons.reset();
     weapons.holder.visible = true;
@@ -363,7 +385,7 @@ const netEvents = {
     const start = new THREE.Vector3(...from);
     if (net.coop && net.host) enemies.alertNear(start, 45);
     for (const end of to) addTracer(start, new THREE.Vector3(...end), 0xff7040);
-    gunshot(Math.max(0.02, 0.22 - start.distanceTo(player.position) / 400), weapon === 1 ? 0.3 : 0.15, 1300);
+    gunshot(Math.max(0.02, 0.22 - start.distanceTo(player.position) / 400), WEAPONS[weapon]?.pellets > 1 ? 0.3 : 0.15, 1300);
   },
   hurt: () => ui.hurt(),
   // Brauzer oynasi orqada qolsa animatsiya to'xtaydi — hostda dunyo server tiki bilan yuradi.
@@ -406,38 +428,49 @@ const netEvents = {
       beep(660, 0.1, 0.3);
     }
   },
-  over: (winner) => ui.message(!winner ? "G'ALABA! Barcha missiyalar bajarildi. Yangi o'yin boshlanmoqda..." : winner === net.id ? "G'ALABA! Yangi o'yin boshlanmoqda..." : `${net.nameOf(winner)} g'olib bo'ldi!`, 7),
+  over: (winner, team) => ui.message(team != null ? `${TEAMS[team].name} jamoa g'alaba qozondi!${team === net.team ? ' Bu sizning jamoangiz!' : ''}` : !winner ? "G'ALABA! Barcha missiyalar bajarildi. Yangi o'yin boshlanmoqda..." : winner === net.id ? "G'ALABA! Yangi o'yin boshlanmoqda..." : `${net.nameOf(winner)} g'olib bo'ldi!`, 7),
   disconnected() {
     state = 'offline';
     releaseInput();
     document.exitPointerLock();
-    ui.showMenu('Server bilan aloqa uzildi. Sahifani yangilang.', 'YANGILASH');
-    playButton.onclick = () => location.reload();
+    menu.showPause({
+      title: 'ALOQA UZILDI',
+      lines: ['Server bilan aloqa uzildi.', "O'yinga qaytish uchun sahifani yangilang."],
+      label: 'SAHIFANI YANGILASH',
+      run: () => location.reload(),
+    });
   },
 };
 
-const joinButton = document.getElementById('join');
-const nameInput = document.getElementById('name');
-const roomInput = document.getElementById('room');
-// Taklif havolasi: ?room=KOD
-roomInput.value = new URLSearchParams(location.search).get('room') ?? '';
+// Havola orqali kelinsa: ?room=KOD&mode=arena
+const params = new URLSearchParams(location.search);
 
-document.getElementById('online').addEventListener('submit', async (e) => {
-  e.preventDefault();
-  if (net || joinButton.disabled) return;
+// Ochiq xonalar: kod yozilmasa rejim nomli umumiy xonaga qo'shiladi (to'lsa keyingisiga).
+const PUBLIC_ROOMS = { coop: 'COOP', pvp: 'JANG', arena: 'ARENA' };
+
+async function joinOnline({ name, room, mode }) {
+  if (net) return null;
   initAudio();
-  joinButton.disabled = true;
   // Yakka o'yinda boshlangan holat tozalanadi.
   restart();
-  const mode = document.getElementById('mode').value;
-  net = new Net({ scene, assets, gun: guns[0], player, weapons, vehicles, colliders: world.colliders, events: netEvents });
-  try {
-    await net.connect(nameInput.value, roomInput.value, mode);
-  } catch (error) {
+  net = new Net({ scene, assets, guns: heldGuns, player, weapons, vehicles, colliders: world.colliders, events: netEvents });
+  const base = PUBLIC_ROOMS[mode];
+  const codes = room ? [room] : [base, `${base}2`, `${base}3`, `${base}4`];
+  let failure = null;
+  for (const code of codes) {
+    try {
+      await net.connect(name, code, mode);
+      roomCode = code;
+      failure = null;
+      break;
+    } catch (error) {
+      failure = error.message;
+      if (error.message !== "Xona to'la") break;
+    }
+  }
+  if (failure) {
     net = null;
-    joinButton.disabled = false;
-    document.getElementById('menu-text').textContent = error.message;
-    return;
+    return failure;
   }
   if (!net.coop) {
     for (const enemy of enemies.list) enemy.group.visible = false;
@@ -445,15 +478,18 @@ document.getElementById('online').addEventListener('submit', async (e) => {
     for (const camp of CAMPS) camp.flag.material.color.set(0x2f6fd6);
   }
   state = 'paused';
-  const modeName = net.coop ? 'Birgalikda' : 'Bir-biriga qarshi';
-  ui.showMenu(`Ulandingiz! Xona rejimi: ${modeName}. Boshlash uchun bosing.`, 'KIRISH');
-  document.getElementById('online').classList.add('hidden');
-});
+  menu.showPause({
+    title: 'ULANDINGIZ',
+    lines: [...roomLines(), "Do'stlaringizni taklif havolasi bilan chaqiring."],
+    label: "O'YINGA KIRISH",
+    run: play,
+    invite: true,
+  });
+  return null;
+}
 
-playButton.textContent = "O'YNASH";
-joinButton.disabled = false;
-playButton.disabled = false;
-playButton.addEventListener('click', play);
+menu.ready();
+if (params.get('room')) menu.openOnline({ room: params.get('room'), mode: params.get('mode') });
 document.addEventListener('pointerlockchange', () => {
   if (!document.pointerLockElement) pause();
 });
@@ -465,11 +501,15 @@ addEventListener('keydown', (e) => {
   if (e.code === 'Escape') return pause();
   if (net && !net.alive) return;
   player.keys.add(e.code);
-  if (e.code === 'KeyF' && !e.repeat) toggleVehicle();
+  if (e.code === 'KeyF' && !e.repeat && !takeWeapon()) toggleVehicle();
   if (vehicles.driving) return;
   if (e.code === 'KeyC' && !e.repeat) player.setStance(CROUCH);
   if (e.code === 'KeyZ' && !e.repeat) player.setStance(PRONE);
   if (e.code === 'KeyR' && weapons.reload()) beep(300, 0.06, 0.15);
+  if (e.code === 'KeyG' && !e.repeat) {
+    const dropped = weapons.drop();
+    if (dropped) dropWeapon(dropped);
+  }
   if (e.code.startsWith('Digit')) weapons.switchTo(Number(e.code.slice(5)) - 1);
 });
 addEventListener('keyup', (e) => player.keys.delete(e.code));
@@ -488,13 +528,12 @@ addEventListener('mouseup', (e) => {
 addEventListener('mousemove', (e) => {
   if (state === 'playing' && document.pointerLockElement) {
     lookIdle = 0;
-    player.look(e.movementX, e.movementY, weapons.aiming ? 0.0009 : 0.0022);
+    player.look(e.movementX, e.movementY, (weapons.aiming ? 0.0009 : 0.0022) * settings.sens);
   }
 });
 addEventListener('wheel', (e) => {
   if (state !== 'playing' || vehicles.driving) return;
-  const n = weapons.slots.length;
-  weapons.switchTo((weapons.index + Math.sign(e.deltaY) + n) % n);
+  weapons.cycle(Math.sign(e.deltaY) || 1);
 });
 addEventListener('contextmenu', (e) => e.preventDefault());
 addEventListener('resize', () => {
@@ -555,14 +594,22 @@ function coopStep(dt) {
   CAMPS.forEach((_, i) => checkCamp(i));
 }
 
+function pickupName() {
+  const item = vehicles.driving ? null : loot.nearestWeapon(player.position);
+  return item ? itemName(item) : '';
+}
+
 function netStep(dt) {
   player.health = net.health;
-  updatePickups(dt);
+  loot.update(dt, player.position, net.alive ? touchLoot : null);
   updateTracers(dt);
   net.update(dt);
-  const base = { player, weapons, pickups, vehicles };
+  const base = { player, weapons, pickups: [], vehicles, pickup: pickupName() };
   if (!net.coop) {
-    ui.update(dt, { ...base, kills: 0, enemies: NO_ENEMIES, missions: NO_MISSIONS, scoreboard: net.scoreboard() });
+    ui.update(dt, { ...base, kills: 0, enemies: NO_ENEMIES, missions: NO_MISSIONS, scoreboard: net.scoreboard(), arena: net.arena,
+      // Xaritada faqat sheriklar ko'rinadi.
+      mates: [...net.remotes].filter(([id, r]) => r.data.alive && net.isMate(id)).map(([, r]) => r.at),
+    });
     return;
   }
   coopStep(dt);
@@ -607,15 +654,29 @@ function step(dt) {
     return;
   }
   enemies.update(dt, player, enemyShot);
-  updatePickups(dt);
+  loot.update(dt, player.position, touchLoot);
   updateTracers(dt);
   missions.update(dt);
-  ui.update(dt, { player, weapons, enemies, pickups, kills, vehicles, missions });
+  ui.update(dt, { player, weapons, enemies, pickups: [], kills, vehicles, missions, pickup: pickupName() });
   if (player.health <= 0) die();
   else if (missions.done) end("G'ALABA! Barcha missiyalar bajarildi.");
 }
 
-createPickups();
+loot.reset(Math.floor(Math.random() * 1e9));
+
+// Menyu orqasidagi jonli manzara: kamera qishloq (yoki o'yinchi) atrofida sekin aylanadi.
+const orbitCenter = new THREE.Vector3();
+function orbit(time) {
+  const lobbyAt = net ? player.position : { x: 40, z: 20, y: heightAt(40, 20) };
+  orbitCenter.set(lobbyAt.x, lobbyAt.y ?? 0, lobbyAt.z);
+  const radius = net ? 14 : 38;
+  const angle = time * 0.045 + 0.6;
+  camera.position.set(orbitCenter.x + Math.cos(angle) * radius, orbitCenter.y + (net ? 5 : 13) + Math.sin(time * 0.2), orbitCenter.z + Math.sin(angle) * radius);
+  camera.lookAt(orbitCenter.x, orbitCenter.y + 2.5, orbitCenter.z);
+  camera.fov = 58;
+  camera.updateProjectionMatrix();
+  return orbitCenter;
+}
 
 const timer = new THREE.Timer();
 timer.connect(document);
@@ -626,12 +687,15 @@ renderer.setAnimationLoop((time) => {
   if (state === 'playing') step(dt);
   // Pauzada ham boshqalar harakatlanaveradi.
   else if (net && state === 'paused') netStep(dt);
-  world.update(timer.getElapsed(), player.position);
+  const lobby = !started && (state === 'menu' || state === 'paused');
+  const view = lobby ? orbit(timer.getElapsed()) : player.position;
+  world.update(timer.getElapsed(), view);
+  if (lobby) loot.update(0, view);
   renderer.render(scene, camera);
   autoScale();
 });
 
 // Faqat ishlab chiqish rejimida: sinov uchun ichki holatga kirish.
 if (import.meta.env.DEV) {
-  window.__game = { get net() { return net; }, renderer, scene, world, player, weapons, enemies, vehicles, missions, camera, step, get state() { return state; }, get kills() { return kills; } };
+  window.__game = { loot, get net() { return net; }, renderer, scene, world, player, weapons, enemies, vehicles, missions, camera, step, get state() { return state; }, get kills() { return kills; } };
 }

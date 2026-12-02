@@ -3,18 +3,12 @@ import { withShadows } from './assets.js';
 import { quality } from './quality.js';
 import { terrainMaterial, createWater, createGrass, treeKinds, chunkedInstances } from './scenery.js';
 import { buildContainer } from './models.js';
+import { WORLD_SIZE, HALF, WATER_LEVEL, CAMPS, FLAT_ZONES, VILLAGE_ZONES, heightAt, noise } from './terrain.js';
+import { buildHouses, insideVillage, insideHouse } from './houses.js';
+import { buildArena } from './arena.js';
+import { insideArena } from './arenaData.js';
 
-export const WORLD_SIZE = 600;
-export const HALF = WORLD_SIZE / 2;
-export const WATER_LEVEL = -2;
-
-export const CAMPS = [
-  { name: 'Shimol', x: 20, z: -170 },
-  { name: 'Sharq', x: 175, z: -30 },
-  { name: 'G\'arb', x: -170, z: -50 },
-  { name: 'Janubi-sharq', x: 110, z: 150 },
-  { name: 'Janubi-g\'arb', x: -125, z: 140 },
-];
+export { WORLD_SIZE, HALF, WATER_LEVEL, CAMPS, heightAt };
 
 // Takrorlanadigan tasodifiy sonlar — dunyo har safar bir xil chiqadi.
 function mulberry32(seed) {
@@ -24,49 +18,6 @@ function mulberry32(seed) {
     t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
-}
-
-function hash(x, z) {
-  const s = Math.sin(x * 127.1 + z * 311.7) * 43758.5453;
-  return s - Math.floor(s);
-}
-
-function noise(x, z) {
-  const xi = Math.floor(x);
-  const zi = Math.floor(z);
-  const xf = x - xi;
-  const zf = z - zi;
-  const u = xf * xf * (3 - 2 * xf);
-  const v = zf * zf * (3 - 2 * zf);
-  return THREE.MathUtils.lerp(
-    THREE.MathUtils.lerp(hash(xi, zi), hash(xi + 1, zi), u),
-    THREE.MathUtils.lerp(hash(xi, zi + 1), hash(xi + 1, zi + 1), u),
-    v,
-  );
-}
-
-function rawHeight(x, z) {
-  let h = (noise(x / 90, z / 90) - 0.45) * 26;
-  h += (noise(x / 35, z / 35) - 0.5) * 7;
-  h += (noise(x / 12, z / 12) - 0.5) * 1.2;
-  // Orol chetlari suvga tushadi.
-  const edge = THREE.MathUtils.smoothstep(Math.hypot(x, z), HALF * 0.78, HALF * 0.98);
-  return THREE.MathUtils.lerp(h, -12, edge);
-}
-
-const FLAT_ZONES = [{ x: 0, z: 0 }, ...CAMPS].map((c) => ({
-  x: c.x,
-  z: c.z,
-  y: Math.max(rawHeight(c.x, c.z), 1),
-}));
-
-export function heightAt(x, z) {
-  let h = rawHeight(x, z);
-  for (const f of FLAT_ZONES) {
-    const d = Math.hypot(x - f.x, z - f.z);
-    if (d < 40) h = THREE.MathUtils.lerp(f.y, h, THREE.MathUtils.smoothstep(d, 18, 40));
-  }
-  return h;
 }
 
 // HDR osmondagi eng yorug' nuqta — quyosh yo'nalishi.
@@ -161,7 +112,7 @@ export function createWorld(scene, assets) {
     const y = heightAt(x, z);
     pos.setY(i, y);
     const slope = Math.hypot(heightAt(x + 1, z) - y, heightAt(x, z + 1) - y);
-    const camp = Math.min(...FLAT_ZONES.map((f) => Math.hypot(x - f.x, z - f.z)));
+    const camp = Math.min(...[...FLAT_ZONES, ...VILLAGE_ZONES].map((f) => Math.hypot(x - f.x, z - f.z)));
     const dirt = Math.max(smooth(noise(x / 22, z / 22), 0.5, 0.72), 1 - smooth(camp, 10, 22));
     const sand = 1 - smooth(y, WATER_LEVEL + 0.5, WATER_LEVEL + 1.8);
     const stone = Math.max(smooth(y, 6.5, 10), smooth(slope, 0.45, 0.8));
@@ -203,6 +154,7 @@ export function createWorld(scene, assets) {
     const p = freeSpot();
     if (!p) continue;
     const s = 0.8 + rand() * 0.8;
+    if (insideVillage(p.x, p.z)) continue;
     trees[i % kinds.length].push(matrix(p.x, p.y - 0.2, p.z, s, i * 2.4));
     colliders.push({ type: 'circle', x: p.x, z: p.z, r: 0.4 * s, top: p.y + 7 * s });
   }
@@ -222,7 +174,9 @@ export function createWorld(scene, assets) {
     if (!p) continue;
     const s = 0.6 + rand() * 1.8;
     const kind = i < 24 && !quality.simpleProps ? i % 2 : 2 + (i % 2);
-    rocks[kind].push(matrix(p.x, p.y + (kind < 2 ? -0.08 * s : s * 0.25), p.z, s, rand() * 6));
+    const turn = rand() * 6;
+    if (insideVillage(p.x, p.z)) continue;
+    rocks[kind].push(matrix(p.x, p.y + (kind < 2 ? -0.08 * s : s * 0.25), p.z, s, turn));
     colliders.push({ type: 'circle', x: p.x, z: p.z, r: s * 0.85, top: p.y + s * 1.1 });
   }
   rockKinds.forEach((part, i) => chunkedInstances(scene, [part], rocks[i]));
@@ -313,8 +267,11 @@ export function createWorld(scene, assets) {
     c.flag = flag;
   }
 
+  buildHouses(scene, textures, colliders);
+  buildArena(scene, textures, colliders);
+
   const updateGrass = createGrass(scene, heightAt, (x, z, y) =>
-    y > WATER_LEVEL + 1.3 && y < 8 && !FLAT_ZONES.slice(1).some((f) => Math.hypot(x - f.x, z - f.z) < 14), quality.grass);
+    y > WATER_LEVEL + 1.3 && y < 8 && !insideArena(x, z) && !insideHouse(x, z) && !FLAT_ZONES.slice(1).some((f) => Math.hypot(x - f.x, z - f.z) < 14), quality.grass);
 
   const update = (time, center) => {
     water.userData.update(time);
@@ -337,6 +294,8 @@ export function createWorld(scene, assets) {
 export function resolveCollisions(position, radius, feetY, colliders) {
   for (const c of colliders) {
     if (feetY >= c.top - 0.05) continue;
+    // Boshdan balandda turgan qism (eshik tepasi, tom) yo'lni to'smaydi.
+    if (c.bottom !== undefined && c.bottom - feetY > 1) continue;
     let nx;
     let nz;
     if (c.type === 'circle') {
@@ -404,7 +363,7 @@ export function raycastWorld(origin, dir, maxDist, colliders) {
       let far = best;
       const slabs = [
         [origin.x, dir.x, c.minX, c.maxX],
-        [origin.y, dir.y, -50, c.top],
+        [origin.y, dir.y, c.bottom ?? -50, c.top],
         [origin.z, dir.z, c.minZ, c.maxZ],
       ];
       let hit = true;

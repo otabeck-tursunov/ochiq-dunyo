@@ -1,5 +1,6 @@
 import { CAMPS, HALF } from './world.js';
 import { STANCES } from './stance.js';
+import { ARENA } from './arenaData.js';
 
 const $ = (id) => document.getElementById(id);
 
@@ -30,18 +31,11 @@ export class UI {
     this.messageTime = seconds;
   }
 
-  showMenu(text, button) {
-    $('menu').classList.remove('hidden');
-    $('menu-text').textContent = text;
-    $('play').textContent = button;
-  }
-
   showGame() {
-    $('menu').classList.add('hidden');
     $('hud').classList.remove('hidden');
   }
 
-  update(dt, { player, weapons, enemies, pickups, kills, vehicles, missions, scoreboard, mates }) {
+  update(dt, { player, weapons, enemies, pickups, kills, vehicles, missions, scoreboard, mates, pickup, arena }) {
     this.hitTime -= dt;
     this.damageTime -= dt;
     this.messageTime -= dt;
@@ -62,7 +56,11 @@ export class UI {
     const scoped = !car && weapons.scoped;
     $('scope').style.display = scoped ? 'block' : 'none';
     $('crosshair').style.display = car || scoped ? 'none' : '';
-    $('prompt').textContent = car ? 'F — tushish' : vehicles.nearest(player.position) ? "F — jipga o'tirish" : '';
+    const vehicle = vehicles.nearest(player.position) ? "F — jipga o'tirish" : '';
+    $('prompt').textContent = car ? 'F — tushish' : pickup ? `F — ${pickup} olish` : vehicle;
+    $('slots').textContent = weapons.slots
+      .map((s, i) => `${i === weapons.index ? '▶' : ' '}${i + 1}. ${s ? s.def.name : '—'}`)
+      .join('\n');
 
     const left = CAMPS.map((_, i) => enemies.aliveInCamp(i));
     const cleared = left.filter((n) => n === 0).length;
@@ -72,11 +70,11 @@ export class UI {
       `Yo'q qilindi: ${kills}\n` +
       CAMPS.map((c, i) => `${left[i] === 0 ? '✔' : '•'} ${c.name}: ${left[i]}`).join('\n');
 
-    this.drawMap(player, enemies, pickups, left, vehicles, missions.targets, mates);
+    this.drawMap(player, enemies, pickups, left, vehicles, missions.targets, mates, arena);
   }
 
   // O'yinchi markazda, qaragan tomoni tepada.
-  drawMap(player, enemies, pickups, left, vehicles, targets, mates = []) {
+  drawMap(player, enemies, pickups, left, vehicles, targets, mates = [], arena = false) {
     const ctx = this.map;
     const size = 180;
     const half = size / 2;
@@ -113,7 +111,15 @@ export class UI {
     ctx.arc(half + ix, half + iy, HALF * 0.9 * scale, 0, Math.PI * 2);
     ctx.stroke();
 
-    CAMPS.forEach((c, i) => dot(c.x, c.z, 6, left[i] ? '#ffb020' : '#3fbf5a', true));
+    if (arena) {
+      // Arena devorlari.
+      const corners = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, z]) => project(ARENA.x + x * ARENA.half, ARENA.z + z * ARENA.half));
+      ctx.strokeStyle = '#e8c468';
+      ctx.beginPath();
+      corners.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](half + x, half + y));
+      ctx.closePath();
+      ctx.stroke();
+    } else CAMPS.forEach((c, i) => dot(c.x, c.z, 6, left[i] ? '#ffb020' : '#3fbf5a', true));
     for (const p of pickups) {
       if (p.mesh.visible) dot(p.mesh.position.x, p.mesh.position.z, 2.5, p.kind === 'health' ? '#7dff9a' : '#7dc8ff');
     }

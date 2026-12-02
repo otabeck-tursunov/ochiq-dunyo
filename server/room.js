@@ -1,12 +1,9 @@
 // Bir xonadagi o'yin qoidalari. Sog'liq, hisob va tirilishni server hal qiladi.
+import { WEAPONS, START_WEAPON } from '../src/weaponData.js';
+import { TEAM_SPAWNS, ARENA_SCORE_LIMIT } from '../src/arenaData.js';
+
 export const SCORE_LIMIT = 15;
 export const MAX_PLAYERS = 8;
-const WEAPONS = [
-  { damage: 22, delay: 0.1, pellets: 1 },
-  { damage: 14, delay: 0.8, pellets: 9 },
-  { damage: 110, delay: 1.2, pellets: 1 },
-  { damage: 30, delay: 0.22, pellets: 1 },
-];
 const SPAWNS = [[0, 0], [20, -152], [175, -12], [-170, -32], [110, 168], [-125, 158]];
 const CARS = 3;
 const RESPAWN = 3;
@@ -14,6 +11,11 @@ const PROTECTION = 2;
 const REMATCH = 8;
 const COOP_RESPAWN = 5;
 const COOP_REMATCH = 12;
+const LOOT_RESPAWN = 90;
+const ARENA_LOOT_RESPAWN = 20;
+const MAX_LOOT = 400;
+const MAX_DROPS = 150;
+const DROP_BASE = 1000; // tashlangan narsalar raqami shundan boshlanadi
 
 const round = (v) => Math.round(v * 100) / 100;
 const number = (v, limit) => (Number.isFinite(v) ? Math.max(-limit, Math.min(limit, v)) : 0);
@@ -25,16 +27,19 @@ export function cleanName(name) {
 }
 
 export class Room {
-  // mode: 'pvp' — bir-biriga qarshi, 'coop' — birgalikda. Co-opda dushman va
+  // mode: 'pvp' — bir-biriga qarshi, 'arena' — yopiq maydonda, 'coop' — birgalikda. Co-opda dushman va
   // missiyalarni "host" o'yinchi hisoblaydi, server uzatib turadi.
   constructor(mode) {
-    this.mode = mode === 'coop' ? 'coop' : 'pvp';
+    this.mode = mode === 'coop' || mode === 'arena' ? mode : 'pvp';
+    this.limit = this.mode === 'arena' ? ARENA_SCORE_LIMIT : SCORE_LIMIT;
     this.host = null;
     this.players = new Map();
     this.cars = Array.from({ length: CARS }, () => null);
     this.nextId = 1;
+    this.resetLoot();
     this.time = 0;
     this.restartAt = 0;
+    this.teamScore = [0, 0]; // faqat arenada
   }
 
   get empty() {
@@ -46,17 +51,20 @@ export class Room {
     if (this.players.size >= MAX_PLAYERS) return null;
     const player = {
       id: this.nextId++, name: cleanName(name), send, kills: 0, deaths: 0,
-      x: 0, y: 0, z: 0, yaw: 0, pitch: 0, weapon: 0, car: null, heading: 0,
+      x: 0, y: 0, z: 0, yaw: 0, pitch: 0, weapon: START_WEAPON, car: null, heading: 0,
       stance: 0, lean: 0, hp: 100, alive: true, respawnAt: 0, safeUntil: this.time + PROTECTION,
       lastHurt: -100, lastHeal: -100, budget: {},
+      // Arenada yangi o'yinchi kamroq a'zoli jamoaga qo'shiladi.
+      team: this.mode === 'arena' ? this.smallerTeam() : null,
     };
     const spawn = this.spawnPoint(player);
     [player.x, player.z] = spawn;
     this.players.set(player.id, player);
     this.host ??= player.id;
     send({
-      t: 'welcome', id: player.id, spawn, cars: this.cars, limit: SCORE_LIMIT,
-      mode: this.mode, host: this.host === player.id,
+      t: 'welcome', id: player.id, spawn, cars: this.cars, limit: this.limit,
+      mode: this.mode, host: this.host === player.id, team: player.team,
+      loot: { seed: this.seed, taken: [...this.taken.keys()], drops: [...this.drops.values()] },
     });
     this.sendScores();
     return player.id;
@@ -77,9 +85,15 @@ export class Room {
 
   sendScores() {
     const list = [...this.players.values()]
-      .map(({ id, name, kills, deaths }) => ({ id, name, kills, deaths }))
+      .map(({ id, name, kills, deaths, team }) => ({ id, name, kills, deaths, team }))
       .sort((a, b) => b.kills - a.kills || a.deaths - b.deaths);
-    this.broadcast({ t: 'scores', list });
+    this.broadcast({ t: 'scores', list, teams: this.teamScore });
+  }
+
+  smallerTeam() {
+    const count = [0, 0];
+    for (const p of this.players.values()) count[p.team]++;
+    return count[1] < count[0] ? 1 : 0;
   }
 
   // Raqiblardan eng uzoq nuqta.
@@ -87,9 +101,18 @@ export class Room {
     const others = [...this.players.values()].filter((p) => p !== player && p.alive);
     // Co-opda sherik yonida tirilamiz.
     if (this.mode === 'coop') return others.length ? [others[0].x + 2.5, others[0].z + 2.5] : SPAWNS[0];
-    if (!others.length) return SPAWNS[0];
+    if (this.mode === 'arena') {
+      // O'z tomonidagi, raqiblardan eng uzoq (va sherik ustiga tushmaydigan) nuqta.
+      const own = TEAM_SPAWNS[player.team];
+      const nearest = ([x, z], list) => Math.min(100, ...list.map((p) => Math.hypot(p.x - x, p.z - z)));
+      const rivals = others.filter((p) => p.team !== player.team);
+      const score = (s) => nearest(s, rivals) + Math.min(3, nearest(s, others)) * 10;
+      return own.reduce((best, s) => (score(s) > score(best) ? s : best));
+    }
+    const spawns = SPAWNS;
+    if (!others.length) return spawns[0];
     const score = ([x, z]) => Math.min(...others.map((p) => Math.hypot(p.x - x, p.z - z)));
-    return SPAWNS.reduce((best, s) => (score(s) > score(best) ? s : best));
+    return spawns.reduce((best, s) => (score(s) > score(best) ? s : best));
   }
 
   message(id, data) {
@@ -97,9 +120,41 @@ export class Room {
     if (!player || !data || typeof data !== 'object') return;
     if (data.t === 'state') this.state(player, data);
     else if (data.t === 'shot') this.shot(player, data);
-    else if (data.t === 'hit' && this.mode === 'pvp') this.hit(player, data);
+    else if (data.t === 'hit' && this.mode !== 'coop') this.hit(player, data);
     else if (data.t === 'heal') this.heal(player);
+    else if (data.t === 'take') this.take(player, data.i);
+    else if (data.t === 'drop') this.drop(player, data.item);
     else if (this.mode === 'coop') this.coopMessage(player, data);
+  }
+
+  // O'lja: har kim qaysi narsani olganini server hal qiladi.
+  resetLoot() {
+    this.seed = Math.floor(Math.random() * 1e9);
+    this.taken = new Map(); // raqam -> qaytadigan vaqt
+    this.drops = new Map();
+    this.nextDrop = DROP_BASE;
+  }
+
+  take(player, i) {
+    if (!player.alive || !Number.isInteger(i) || i < 0 || this.taken.has(i)) return;
+    if (i >= DROP_BASE) {
+      if (!this.drops.delete(i)) return;
+    } else {
+      if (i >= MAX_LOOT) return;
+      this.taken.set(i, this.time + (this.mode === 'arena' ? ARENA_LOOT_RESPAWN : LOOT_RESPAWN));
+    }
+    this.broadcast({ t: 'taken', i, by: player.id });
+  }
+
+  drop(player, item) {
+    if (!player.alive || !item || !index(item.id, WEAPONS.length) || this.drops.size >= MAX_DROPS) return;
+    if (!this.allow(player, 'drop', 0.5)) return;
+    const [x, y, z] = point([item.x, item.y, item.z]);
+    if (Math.hypot(x - player.x, z - player.z) > 5) return;
+    const amount = Math.floor(Math.max(0, Math.min(WEAPONS[item.id].mag, number(item.amount, 200))));
+    const dropped = { i: this.nextDrop++, kind: 'weapon', id: item.id, amount, x, y, z };
+    this.drops.set(dropped.i, dropped);
+    this.broadcast({ t: 'dropped', item: dropped });
   }
 
   coopMessage(player, data) {
@@ -162,7 +217,7 @@ export class Room {
     player.stance = index(data.stance, 3) ? data.stance : 0;
     player.lean = number(data.lean, 1);
 
-    let car = index(data.car, CARS) ? data.car : null;
+    let car = this.mode !== 'arena' && index(data.car, CARS) ? data.car : null;
     if (car !== null && [...this.players.values()].some((p) => p !== player && p.car === car)) {
       player.send({ t: 'eject' });
       car = null;
@@ -190,6 +245,8 @@ export class Room {
   hit(attacker, data) {
     const target = this.players.get(data.target);
     if (this.restartAt || !attacker.alive || !target || target === attacker || !target.alive) return;
+    // Arenada sheriklarga o'q ta'sir qilmaydi.
+    if (this.mode === 'arena' && target.team === attacker.team) return;
     if (this.time < target.safeUntil) return;
     const distance = Math.hypot(target.x - attacker.x, target.z - attacker.z);
 
@@ -213,11 +270,13 @@ export class Room {
 
     this.kill(target, RESPAWN);
     attacker.kills++;
+    const arena = this.mode === 'arena';
+    if (arena) this.teamScore[attacker.team]++;
     this.broadcast({ t: 'kill', killer: attacker.id, victim: target.id });
     this.sendScores();
-    if (attacker.kills >= SCORE_LIMIT) {
+    if ((arena ? this.teamScore[attacker.team] : attacker.kills) >= this.limit) {
       this.restartAt = this.time + REMATCH;
-      this.broadcast({ t: 'over', winner: attacker.id });
+      this.broadcast({ t: 'over', winner: attacker.id, team: arena ? attacker.team : null });
     }
   }
 
@@ -238,16 +297,24 @@ export class Room {
     this.time += dt;
     if (this.restartAt && this.time >= this.restartAt) {
       this.restartAt = 0;
+      this.teamScore = [0, 0];
       if (this.mode === 'coop') {
         this.cars.fill(null);
         this.broadcast({ t: 'reset' });
       }
+      this.resetLoot();
+      this.broadcast({ t: 'lootReset', seed: this.seed });
       for (const p of this.players.values()) {
         p.kills = 0;
         p.deaths = 0;
         this.respawn(p);
       }
       this.sendScores();
+    }
+    for (const [i, at] of this.taken) {
+      if (this.time < at) continue;
+      this.taken.delete(i);
+      this.broadcast({ t: 'returned', i });
     }
     for (const p of this.players.values()) {
       if (!p.alive && (!this.restartAt || this.mode === 'coop') && this.time >= p.respawnAt) this.respawn(p);

@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { floorAt, heightAt, raycastWorld, resolveCollisions, WATER_LEVEL, HALF } from './world.js';
+import { ARENA } from './arenaData.js';
 import { STANCES, STAND, LEAN_OFFSET, aimPoint } from './stance.js';
 
 const RADIUS = 0.45;
@@ -70,11 +71,17 @@ export class Player {
     this.position.x += (-sin * forward + cos * side) * speed * dt;
     this.position.z += (-cos * forward - sin * side) * speed * dt;
 
-    const limit = HALF * 0.9;
-    const dist = Math.hypot(this.position.x, this.position.z);
-    if (dist > limit) {
-      this.position.x *= limit / dist;
-      this.position.z *= limit / dist;
+    if (this.inArena) {
+      const edge = ARENA.half - RADIUS;
+      this.position.x = THREE.MathUtils.clamp(this.position.x, ARENA.x - edge, ARENA.x + edge);
+      this.position.z = THREE.MathUtils.clamp(this.position.z, ARENA.z - edge, ARENA.z + edge);
+    } else {
+      const limit = HALF * 0.9;
+      const dist = Math.hypot(this.position.x, this.position.z);
+      if (dist > limit) {
+        this.position.x *= limit / dist;
+        this.position.z *= limit / dist;
+      }
     }
     resolveCollisions(this.position, RADIUS, this.position.y, this.colliders);
 

@@ -32,7 +32,7 @@ test('juda tez otish va noto\'g\'ri qiymatlar rad etiladi', () => {
   for (let i = 0; i < 20; i++) hit({ weapon: 0 });
   assert.equal(b.hp, 100 - 22 * 3);
   hit({ weapon: 3, body: 50 });
-  hit({ weapon: 9 });
+  hit({ weapon: 99 });
   hit({ car: true }); // mashinada emas
   assert.equal(b.hp, 100 - 22 * 3);
 });
@@ -63,6 +63,65 @@ test('o\'tirish, yotish va mo\'ralash holati boshqalarga yetadi', () => {
   assert.deepEqual(row.slice(11), [2, -1]);
   room.message(a.id, { t: 'state', stance: 9 });
   assert.equal(a.stance, 0);
+});
+
+test('o\'ljani faqat bitta o\'yinchi oladi va u keyin qaytadi', () => {
+  const { room, a, b, inbox } = setup();
+  room.message(a.id, { t: 'take', i: 7 });
+  room.message(b.id, { t: 'take', i: 7 });
+  assert.deepEqual(inbox[1].filter((m) => m.t === 'taken'), [{ t: 'taken', i: 7, by: a.id }]);
+  room.tick(91);
+  assert.ok(inbox[0].some((m) => m.t === 'returned' && m.i === 7));
+});
+
+test('tashlangan qurolni boshqa o\'yinchi oladi; uzoqqa tashlab bo\'lmaydi', () => {
+  const { room, a, b, inbox } = setup();
+  room.message(a.id, { t: 'drop', item: { id: 4, amount: 999, x: 1, y: 1, z: 0 } });
+  room.message(a.id, { t: 'drop', item: { id: 4, amount: 5, x: 300, y: 1, z: 0 } });
+  const drops = inbox[1].filter((m) => m.t === 'dropped');
+  assert.equal(drops.length, 1);
+  assert.equal(drops[0].item.amount, 30);
+  room.message(b.id, { t: 'take', i: drops[0].item.i });
+  room.message(a.id, { t: 'take', i: drops[0].item.i });
+  assert.equal(inbox[0].filter((m) => m.t === 'taken').length, 1);
+});
+
+test('arena: maydon ichida tiriladi, o\'q ta\'sir qiladi, jip yo\'q, o\'lja tez qaytadi', () => {
+  const room = new Room('arena');
+  const inbox = [];
+  const a = room.players.get(room.join('a', (m) => inbox.push(m)));
+  const b = room.players.get(room.join('b', () => {}));
+  assert.ok(a.z > 330 && b.z > 330);
+  assert.equal(inbox.find((m) => m.t === 'welcome').limit, 20);
+  room.tick(3);
+  room.message(a.id, { t: 'state', x: a.x, z: a.z, car: 0 });
+  assert.equal(a.car, null);
+  room.message(a.id, { t: 'hit', target: b.id, weapon: 2, body: 1, head: 0 });
+  assert.equal(a.kills, 1);
+  room.message(a.id, { t: 'take', i: 3 });
+  room.tick(21);
+  assert.ok(inbox.some((m) => m.t === 'returned' && m.i === 3));
+  assert.ok(b.z > 330);
+});
+
+test('arena: ikki jamoa teng bo\'linadi, sherikka o\'q o\'tmaydi, jamoa hisobi g\'olibni belgilaydi', () => {
+  const room = new Room('arena');
+  const inbox = [];
+  const players = [0, 1, 2, 3].map((i) => room.players.get(room.join(`p${i}`, i === 0 ? (m) => inbox.push(m) : () => {})));
+  assert.deepEqual(players.map((p) => p.team), [0, 1, 0, 1]);
+  // Har jamoa o'z tomonida paydo bo'ladi.
+  assert.ok(players[0].z < 362 && players[1].z > 362);
+  room.tick(3);
+  const [a, b, mate] = players;
+  const shoot = (target) => room.message(a.id, { t: 'hit', target: target.id, weapon: 2, body: 1, head: 0 });
+  Object.assign(mate, { x: a.x + 1, z: a.z });
+  shoot(mate);
+  assert.equal(mate.hp, 100);
+  room.teamScore[0] = 19;
+  shoot(b);
+  assert.ok(inbox.some((m) => m.t === 'over' && m.team === 0));
+  room.tick(9);
+  assert.deepEqual(room.teamScore, [0, 0]);
 });
 
 test('xona to\'lganda yangi o\'yinchi qo\'shilmaydi', () => {

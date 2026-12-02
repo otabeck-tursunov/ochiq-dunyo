@@ -1,38 +1,14 @@
 import * as THREE from 'three';
-import { buildAssaultRifle, buildShotgun, buildArm } from './models.js';
+import { buildArm } from './models.js';
+import { holdPoints } from './gunModels.js';
+import { WEAPONS, AMMO, START_WEAPON, isPistol } from './weaponData.js';
 
-const DEFS = [
-  { name: 'Avtomat', damage: 22, delay: 0.1, mag: 30, reserve: 150, spread: 0.018, pellets: 1, auto: true, reload: 1.6, recoil: 0.008, range: 250, muzzle: 0.68, hands: [[0, -0.13, 0.13], [-0.02, -0.06, -0.28]] },
-  { name: 'Miltiq (shotgun)', damage: 14, delay: 0.8, mag: 6, reserve: 36, spread: 0.07, pellets: 9, auto: false, reload: 2.2, recoil: 0.045, range: 70, muzzle: 0.63, hands: [[0, -0.09, 0.15], [-0.02, -0.07, -0.3]] },
-  { name: 'Snayper', damage: 110, delay: 1.2, mag: 5, reserve: 25, spread: 0.002, pellets: 1, auto: false, reload: 2.5, recoil: 0.06, range: 450, muzzle: 0.7, hands: [[0, -0.1, 0.17], [-0.02, -0.08, -0.2]] },
-  { name: "To'pponcha", damage: 30, delay: 0.22, mag: 12, reserve: 72, spread: 0.014, pellets: 1, auto: false, reload: 1.2, recoil: 0.022, range: 120, muzzle: 0.2, hands: [[0, -0.07, 0.05]] },
-];
-
-// Yuklangan modelni stvoli -Z ga qaraydigan qilib markazlaydi.
-function loadedGun(model, hidden, offsetZ) {
-  const gun = model.clone();
-  gun.traverse((o) => {
-    if (hidden?.test(o.name)) o.visible = false;
-  });
-  gun.rotation.y = Math.PI / 2;
-  gun.position.z = offsetZ;
-  const group = new THREE.Group();
-  group.add(gun);
-  return group;
-}
-
-export function buildGuns(assets) {
-  return [
-    buildAssaultRifle(),
-    buildShotgun(assets.textures),
-    loadedGun(assets.models.rifle, null, -0.08),
-    loadedGun(assets.models.pistol, /pistol_b|slide_b|hammer_b|trigger_b|magazine|bullet/, 0.04),
-  ];
-}
+const PISTOL_SLOT = 2; // 0 va 1 — asosiy qurollar
 
 export class Weapons {
   constructor(camera, guns) {
     this.camera = camera;
+    this.guns = guns;
     this.holder = new THREE.Group();
     camera.add(this.holder);
 
@@ -43,24 +19,46 @@ export class Weapons {
     this.flash.visible = false;
     this.holder.add(this.flash);
 
-    this.models = DEFS.map((def, i) => {
-      const model = new THREE.Group();
-      model.add(guns[i].clone());
-      def.hands.forEach((hand, k) => model.add(buildArm(hand, k === 0 ? 1 : -1.6)));
-      this.holder.add(model);
-      return model;
-    });
+    this.models = new Map();
     this.holder.position.set(0.2, -0.2, -0.52);
     this.reset();
   }
 
+  // Qo'ldagi model birinchi kerak bo'lganda yaratiladi.
+  model(id) {
+    if (!this.models.has(id)) {
+      const model = new THREE.Group();
+      model.add(this.guns[id].clone());
+      holdPoints(id).hands.forEach((hand, k) => model.add(buildArm(hand, k === 0 ? 1 : -1.6)));
+      this.holder.add(model);
+      this.models.set(id, model);
+    }
+    return this.models.get(id);
+  }
+
+  makeSlot(id, ammo = WEAPONS[id].mag) {
+    const def = WEAPONS[id];
+    const pool = this.pool;
+    return {
+      id,
+      def,
+      ammo,
+      get reserve() {
+        return pool[def.ammo];
+      },
+    };
+  }
+
+  // O'yin boshida faqat to'pponcha bor.
   reset() {
-    this.slots = DEFS.map((def) => ({ def, ammo: def.mag, reserve: def.reserve }));
+    this.pool = Object.fromEntries(Object.keys(AMMO).map((type) => [type, 0]));
+    this.pool[WEAPONS[START_WEAPON].ammo] = 45;
+    this.slots = [null, null, this.makeSlot(START_WEAPON)];
     this.trigger = false;
     this.aiming = false;
     this.bob = 0;
     this.kick = 0;
-    this.switchTo(0);
+    this.switchTo(PISTOL_SLOT);
   }
 
   get current() {
@@ -73,7 +71,39 @@ export class Weapons {
     this.cooldown = 0.25;
     this.reloading = 0;
     this.fired = false;
-    this.models.forEach((m, i) => (m.visible = i === index));
+    for (const m of this.models.values()) m.visible = false;
+    this.model(this.current.id).visible = true;
+  }
+
+  // G'ildirakcha: keyingi bo'sh bo'lmagan o'rin.
+  cycle(step) {
+    for (let i = 1; i <= 3; i++) {
+      const next = (this.index + step * i + 9) % 3;
+      if (this.slots[next]) return this.switchTo(next);
+    }
+  }
+
+  // Qurolni oladi. O'rin band bo'lsa, almashtirilgan qurol qaytariladi.
+  give(id, ammo) {
+    let index = PISTOL_SLOT;
+    if (!isPistol(id)) {
+      const empty = this.slots.findIndex((s, i) => i < PISTOL_SLOT && !s);
+      index = empty >= 0 ? empty : this.index < PISTOL_SLOT ? this.index : 0;
+    }
+    const old = this.slots[index];
+    this.slots[index] = this.makeSlot(id, ammo);
+    this.switchTo(index);
+    return old ? { id: old.id, ammo: old.ammo } : null;
+  }
+
+  // Qo'ldagi qurolni tashlaydi; oxirgi qurol qo'lda qoladi.
+  drop() {
+    if (this.slots.filter(Boolean).length < 2) return null;
+    const { id, ammo } = this.current;
+    this.slots[this.index] = null;
+    this.index = this.slots.findIndex(Boolean);
+    this.switchTo(this.index);
+    return { id, ammo };
   }
 
   reload() {
@@ -83,8 +113,11 @@ export class Weapons {
     return true;
   }
 
-  addAmmo() {
-    for (const s of this.slots) s.reserve = Math.min(s.reserve + s.def.mag * 2, s.def.reserve * 2);
+  // Tur berilmasa, qo'ldagi barcha qurollarga o'q qo'shiladi.
+  addAmmo(type, amount) {
+    const add = (t, n) => (this.pool[t] = Math.min(this.pool[t] + n, AMMO[t].box * 8));
+    if (type) add(type, amount);
+    else for (const s of this.slots) if (s) add(s.def.ammo, s.def.mag * 2);
   }
 
   // Otilgan bo'lsa qurol ta'rifini qaytaradi.
@@ -98,7 +131,7 @@ export class Weapons {
       if (this.reloading <= 0) {
         const n = Math.min(s.def.mag - s.ammo, s.reserve);
         s.ammo += n;
-        s.reserve -= n;
+        this.pool[s.def.ammo] -= n;
       }
     }
 
@@ -112,7 +145,7 @@ export class Weapons {
         this.kick = 1;
         shot = s.def;
         this.flash.visible = true;
-        this.flash.position.set(0, 0.02, -s.def.muzzle);
+        this.flash.position.set(0, 0.02, -holdPoints(s.id).muzzle);
       } else {
         this.reload();
       }
@@ -131,11 +164,10 @@ export class Weapons {
     );
     this.holder.rotation.x = this.kick * 0.08 - lowered * 2;
 
-    // Snayperda qurol o'rniga optik nishon ko'rinadi.
-    this.scoped = this.aiming && this.reloading <= 0 && s.def.name === 'Snayper';
+    // Optikali qurolda model o'rniga nishon oynasi ko'rinadi.
+    this.scoped = this.aiming && this.reloading <= 0 && s.def.zoom <= 30;
     this.holder.visible = !this.scoped;
-    const sniperZoom = s.def.name === 'Snayper' ? 22 : 48;
-    const fov = this.aiming ? sniperZoom : 75;
+    const fov = this.aiming ? s.def.zoom : 75;
     this.camera.fov = THREE.MathUtils.damp(this.camera.fov, fov, 12, dt);
     this.camera.updateProjectionMatrix();
     return shot;

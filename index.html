@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Ochiq Dunyo Otishmasi</title>
+  <title>Ochiq Dunyo</title>
   <link rel="stylesheet" href="/src/style.css" />
 </head>
 <body>
@@ -19,43 +19,153 @@
     <div id="message"></div>
     <div id="prompt"></div>
     <div id="stance"></div>
+    <div id="slots"></div>
   </div>
 
-  <div id="menu">
-    <h1>OCHIQ DUNYO</h1>
-    <p id="menu-text">7 ta missiyani bajaring va orolni dushmandan tozalang.</p>
-    <button id="play" disabled>YUKLANMOQDA...</button>
-    <form id="online">
-      <input id="name" maxlength="16" placeholder="Ismingiz" autocomplete="off" />
-      <input id="room" maxlength="8" placeholder="Xona kodi" autocomplete="off" />
-      <select id="mode" title="Yangi xona rejimi">
-        <option value="coop">Birgalikda</option>
-        <option value="pvp">Bir-biriga qarshi</option>
-      </select>
-      <button id="join" disabled>MULTIPLAYER</button>
-    </form>
-    <label id="graphics">Grafika:
-      <select id="quality">
-        <option value="auto">Avto</option>
-        <option value="low">Past (kuchsiz kompyuter)</option>
-        <option value="medium">O'rta</option>
-        <option value="high">Yuqori</option>
-      </select>
-    </label>
-    <ul>
-      <li><b>W A S D</b> — yurish</li>
-      <li><b>Shift</b> — yugurish</li>
-      <li><b>Space</b> — sakrash</li>
-      <li><b>Sichqoncha</b> — qarash va otish</li>
-      <li><b>O'ng tugma</b> — nishonga olish</li>
-      <li><b>Q / E</b> — chetdan mo'ralash</li>
-      <li><b>C</b> — o'tirish, <b>Z</b> — yotish</li>
-      <li><b>F</b> — jipga o'tirish / tushish</li>
-      <li><b>Jipda: W A S D, Space</b> — haydash va tormoz</li>
-      <li><b>R</b> — o'q to'ldirish</li>
-      <li><b>1 / 2 / 3 / 4</b> — qurol almashtirish</li>
-      <li><b>Esc</b> — pauza</li>
-    </ul>
+  <div id="menu" data-screen="home">
+    <div class="shade"></div>
+    <main class="shell">
+      <header class="brand">
+        <svg class="mark" viewBox="0 0 48 48" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true">
+          <circle cx="24" cy="24" r="15" />
+          <path d="M24 3v12M24 33v12M3 24h12M33 24h12" />
+          <circle cx="24" cy="24" r="2.5" fill="currentColor" stroke="none" />
+        </svg>
+        <div>
+          <div class="brand-top">OCHIQ</div>
+          <div class="brand-main">DUNYO</div>
+          <div class="brand-tag">3D OCHIQ DUNYO OTISHMASI</div>
+        </div>
+      </header>
+
+      <section class="panel stack" data-panel="home">
+        <button class="btn primary" data-action="solo" disabled>
+          <b>YAKKA O'YIN</b><small>7 ta missiya · orolni dushmandan tozalang</small>
+        </button>
+        <button class="btn" data-action="online" disabled>
+          <b>MULTIPLAYER</b><small>Do'stlar bilan birga yoki bir-biriga qarshi</small>
+        </button>
+        <button class="btn" data-action="settings">
+          <b>SOZLAMALAR</b><small>Grafika, sichqoncha, ovoz</small>
+        </button>
+        <button class="btn" data-action="controls">
+          <b>BOSHQARUV</b><small>Barcha tugmalar</small>
+        </button>
+      </section>
+
+      <section class="panel card-panel" data-panel="online" hidden>
+        <h2>MULTIPLAYER</h2>
+        <form id="online-form" autocomplete="off">
+          <label class="field">
+            <span>O'YINCHI NOMI</span>
+            <input id="name" maxlength="16" placeholder="Ismingiz" />
+          </label>
+
+          <div class="field">
+            <span>REJIM</span>
+            <div class="cards">
+              <label class="mode">
+                <input type="radio" name="mode" value="coop" checked />
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="4" /><path d="M3 26c0-5 3-8 7-8s7 3 7 8" /><circle cx="23" cy="11" r="3.5" /><path d="M18 26c0-4 2.5-7 6-7s5 3 5 7" /></svg>
+                <b>BIRGALIKDA</b>
+                <small>Sheriklar bilan missiyalarni bajaring va lagerlarni tozalang.</small>
+                <em>1–8 kishi</em>
+              </label>
+              <label class="mode">
+                <input type="radio" name="mode" value="pvp" />
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="16" cy="16" r="9" /><path d="M16 3v8M16 21v8M3 16h8M21 16h8" /></svg>
+                <b>HAMMA HAMMAGA</b>
+                <small>Orolda har kim o'zi uchun. Birinchi bo'lib 15 ta raqibni yo'q qiling.</small>
+                <em>2–8 kishi</em>
+              </label>
+              <label class="mode">
+                <input type="radio" name="mode" value="arena" />
+                <svg viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="4" y="4" width="24" height="24" /><path d="M4 16h24" /><path d="M9 10h5M18 22h5" stroke-width="3" /></svg>
+                <b>ARENA</b>
+                <small>Qizil va Ko'k jamoa devor ichida jang qiladi. Jamoa hisobi 20 gacha.</small>
+                <em>2–8 kishi</em>
+              </label>
+            </div>
+          </div>
+
+          <label class="field">
+            <span>XONA KODI <i>— ixtiyoriy</i></span>
+            <input id="room" maxlength="8" placeholder="Bo'sh qoldirsangiz, ochiq xonaga qo'shilasiz" />
+          </label>
+          <p class="hint" id="online-hint"></p>
+          <p class="error" id="online-error" hidden></p>
+
+          <div class="row">
+            <button type="button" class="btn ghost" data-action="back"><b>ORQAGA</b></button>
+            <button type="submit" class="btn primary" id="join"><b>KIRISH</b></button>
+          </div>
+        </form>
+      </section>
+
+      <section class="panel card-panel" data-panel="settings" hidden>
+        <h2>SOZLAMALAR</h2>
+        <div class="field">
+          <span>GRAFIKA</span>
+          <div class="segmented" id="quality-seg">
+            <label><input type="radio" name="quality" value="auto" /><b>Avto</b></label>
+            <label><input type="radio" name="quality" value="low" /><b>Past</b></label>
+            <label><input type="radio" name="quality" value="medium" /><b>O'rta</b></label>
+            <label><input type="radio" name="quality" value="high" /><b>Yuqori</b></label>
+          </div>
+          <p class="hint" id="quality-hint"></p>
+        </div>
+        <label class="field">
+          <span>SICHQONCHA SEZGIRLIGI <output id="sens-out"></output></span>
+          <input type="range" id="sens" min="0.4" max="2.5" step="0.05" />
+        </label>
+        <label class="field">
+          <span>OVOZ <output id="volume-out"></output></span>
+          <input type="range" id="volume" min="0" max="1" step="0.05" />
+        </label>
+        <div class="row"><button type="button" class="btn ghost" data-action="back"><b>ORQAGA</b></button></div>
+      </section>
+
+      <section class="panel card-panel" data-panel="controls" hidden>
+        <h2>BOSHQARUV</h2>
+        <div class="keys">
+          <div><span><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd></span>Yurish</div>
+          <div><span><kbd>Shift</kbd></span>Yugurish</div>
+          <div><span><kbd>Space</kbd></span>Sakrash</div>
+          <div><span><kbd>Sichqoncha</kbd></span>Qarash va otish</div>
+          <div><span><kbd>O'ng tugma</kbd></span>Nishonga olish</div>
+          <div><span><kbd>Q</kbd><kbd>E</kbd></span>Chetdan mo'ralash</div>
+          <div><span><kbd>C</kbd></span>O'tirish</div>
+          <div><span><kbd>Z</kbd></span>Yotish</div>
+          <div><span><kbd>F</kbd></span>Qurol olish · jipga o'tirish</div>
+          <div><span><kbd>G</kbd></span>Qurolni tashlash</div>
+          <div><span><kbd>R</kbd></span>O'q to'ldirish</div>
+          <div><span><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd></span>Qurol almashtirish</div>
+          <div><span><kbd>Esc</kbd></span>Pauza</div>
+          <div><span><kbd>W</kbd><kbd>S</kbd><kbd>Space</kbd></span>Jipda: gaz, orqaga, tormoz</div>
+        </div>
+        <div class="row"><button type="button" class="btn ghost" data-action="back"><b>ORQAGA</b></button></div>
+      </section>
+
+      <section class="panel stack" data-panel="pause" hidden>
+        <div class="state-title">
+          <h2 id="pause-title">PAUZA</h2>
+          <p id="pause-lines"></p>
+        </div>
+        <button class="btn primary" id="primary"><b>DAVOM ETISH</b></button>
+        <button class="btn" data-action="invite" id="invite" hidden>
+          <b>TAKLIF HAVOLASI</b><small>Do'stlarga yuborish uchun nusxalash</small>
+        </button>
+        <button class="btn" data-action="settings"><b>SOZLAMALAR</b></button>
+        <button class="btn" data-action="controls"><b>BOSHQARUV</b></button>
+        <button class="btn danger" data-action="quit" id="quit"><b>BOSH MENYUGA</b></button>
+      </section>
+
+      <footer class="foot" id="foot">
+        <div class="loader"><div id="loader-bar"></div></div>
+        <span id="loader-text">Resurslar yuklanmoqda 0%</span>
+      </footer>
+    </main>
+    <div id="toast" role="status"></div>
   </div>
 
   <script type="module" src="/src/main.js"></script>
