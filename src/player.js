@@ -11,6 +11,7 @@ export class Player {
     this.colliders = colliders;
     this.position = new THREE.Vector3();
     this.keys = new Set();
+    this.axis = { x: 0, y: 0 }; // sensorli joystik: x — o'ngga, y — oldinga
     this.reset();
   }
 
@@ -52,8 +53,8 @@ export class Player {
 
   update(dt, aiming) {
     const k = this.keys;
-    let forward = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
-    let side = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0);
+    let forward = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0) + this.axis.y;
+    let side = (k.has('KeyD') ? 1 : 0) - (k.has('KeyA') ? 1 : 0) + this.axis.x;
     const length = Math.hypot(forward, side);
     this.moving = length > 0;
     if (length > 1) {

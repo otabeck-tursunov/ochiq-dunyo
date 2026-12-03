@@ -15,6 +15,8 @@ import { Missions } from './missions.js';
 import { Net } from './net.js';
 import { createMenu } from './menu.js';
 import { settings } from './settings.js';
+import { isTouch } from './device.js';
+import { createTouchControls } from './touch.js';
 import { STANCES, STAND, CROUCH, PRONE, aimPoint } from './stance.js';
 import { quality, choice, level, saveChoice, simplify, createAutoScaler } from './quality.js';
 
@@ -315,6 +317,7 @@ function releaseInput() {
 }
 
 function lockPointer() {
+  if (isTouch) return;
   // Brauzer ketma-ket so'rovni rad etishi mumkin; keyingi bosishda qayta uriniladi.
   renderer.domElement.requestPointerLock()?.catch(() => {});
 }
@@ -334,6 +337,12 @@ function play() {
   ui.showGame();
   player.syncCamera();
   lockPointer();
+  // Telefonda to'liq ekran va yotiq holat (qo'llab-quvvatlansa).
+  if (isTouch && !document.fullscreenElement) {
+    document.documentElement.requestFullscreen?.()
+      .then(() => screen.orientation?.lock?.('landscape'))
+      .catch(() => {});
+  }
 }
 
 const modeLabel = () => (net.coop ? 'Birgalikda' : net.arena ? 'Arena' : 'Hamma hammaga');
@@ -535,13 +544,15 @@ addEventListener('keydown', (e) => {
 addEventListener('keyup', (e) => player.keys.delete(e.code));
 
 addEventListener('mousedown', (e) => {
-  if (state !== 'playing') return;
+  // Telefon brauzeri tegishdan sun'iy sichqoncha hodisasi yaratadi.
+  if (isTouch || state !== 'playing') return;
   if (!document.pointerLockElement) lockPointer();
   if (vehicles.driving || (net && !net.alive)) return;
   if (e.button === 0) weapons.trigger = true;
   if (e.button === 2) weapons.aiming = true;
 });
 addEventListener('mouseup', (e) => {
+  if (isTouch) return;
   if (e.button === 0) weapons.trigger = false;
   if (e.button === 2) weapons.aiming = false;
 });
@@ -684,6 +695,47 @@ function step(dt) {
 
 loot.reset(Math.floor(Math.random() * 1e9));
 
+// ---- Telefon boshqaruvi ----
+const canAct = () => state === 'playing' && (!net || net.alive);
+const onFoot = () => canAct() && !vehicles.driving;
+const touch = isTouch && createTouchControls({
+  player,
+  state: () => ({
+    active: state === 'playing',
+    driving: vehicles.driving !== null,
+    aiming: weapons.aiming,
+    context: !canAct() ? '' : vehicles.driving ? 'TUSHISH'
+      : pickupName() ? `OLISH: ${pickupName()}` : vehicles.nearest(player.position) ? 'JIPGA' : '',
+    slots: weapons.slots.map((s) => s?.def.name ?? '—'),
+    index: weapons.index,
+  }),
+  look(dx, dy) {
+    if (state !== 'playing') return;
+    lookIdle = 0;
+    player.look(dx, dy, (weapons.aiming ? 0.0022 : 0.0052) * settings.sens);
+  },
+  fire: (on) => (weapons.trigger = on && onFoot()),
+  aim: () => (weapons.aiming = onFoot() && !weapons.aiming),
+  jump(on) {
+    if (on && canAct()) player.keys.add('Space');
+    else player.keys.delete('Space');
+  },
+  lean(code, on) {
+    if (on && onFoot()) player.keys.add(code);
+    else player.keys.delete(code);
+  },
+  crouch: () => onFoot() && player.setStance(CROUCH),
+  prone: () => onFoot() && player.setStance(PRONE),
+  reload: () => onFoot() && weapons.reload() && beep(300, 0.06, 0.15),
+  interact: () => canAct() && (takeWeapon() || toggleVehicle()),
+  drop() {
+    const dropped = onFoot() && weapons.drop();
+    if (dropped) dropWeapon(dropped);
+  },
+  slot: (i) => onFoot() && weapons.switchTo(i),
+  pause: () => pause(),
+});
+
 // Menyu orqasidagi jonli manzara: kamera qishloq (yoki o'yinchi) atrofida sekin aylanadi.
 const orbitCenter = new THREE.Vector3();
 function orbit(time) {
@@ -713,9 +765,10 @@ renderer.setAnimationLoop((time) => {
   if (lobby) loot.update(0, view);
   renderer.render(scene, camera);
   autoScale();
+  if (touch) touch.update();
 });
 
 // Faqat ishlab chiqish rejimida: sinov uchun ichki holatga kirish.
 if (import.meta.env.DEV) {
-  window.__game = { loot, get net() { return net; }, renderer, scene, world, player, weapons, enemies, vehicles, missions, camera, step, get state() { return state; }, get kills() { return kills; } };
+  window.__game = { touch, loot, get net() { return net; }, renderer, scene, world, player, weapons, enemies, vehicles, missions, camera, step, get state() { return state; }, get kills() { return kills; } };
 }

@@ -123,8 +123,9 @@ export class Vehicles {
     const v = this.driving;
     if (!v) return;
     const k = player.keys;
-    const gas = (k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0);
-    const steer = (k.has('KeyA') ? 1 : 0) - (k.has('KeyD') ? 1 : 0);
+    const clamp = (v) => THREE.MathUtils.clamp(v, -1, 1);
+    const gas = clamp((k.has('KeyW') ? 1 : 0) - (k.has('KeyS') ? 1 : 0) + player.axis.y);
+    const steer = clamp((k.has('KeyA') ? 1 : 0) - (k.has('KeyD') ? 1 : 0) - player.axis.x);
 
     v.speed += gas * (gas > 0 === v.speed >= 0 ? 12 : 28) * dt;
     v.speed *= Math.exp(-(gas ? 0.25 : 0.9) * dt);

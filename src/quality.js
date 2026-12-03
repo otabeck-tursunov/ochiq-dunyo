@@ -1,5 +1,6 @@
 // Grafika sifati: kuchsiz kompyuterlar uchun yengil sozlamalar.
 import * as THREE from 'three';
+import { isTouch } from './device.js';
 
 const PRESETS = {
   low: {
@@ -19,6 +20,8 @@ const KEY = 'grafika';
 
 // Videokarta va protsessorga qarab darajani taxmin qiladi.
 function detect() {
+  // Telefon va planshetlar uchun yengil sozlama.
+  if (isTouch) return 'low';
   const gl = document.createElement('canvas').getContext('webgl2');
   const info = gl?.getExtension('WEBGL_debug_renderer_info');
   const gpu = info ? String(gl.getParameter(info.UNMASKED_RENDERER_WEBGL)) : '';
@@ -41,7 +44,8 @@ function stored() {
 
 export const choice = PRESETS[stored()] ? stored() : 'auto';
 export const level = choice === 'auto' ? detect() : choice;
-export const quality = PRESETS[level];
+// Telefon ekrani mayda: past sifatda ham tasvir juda xira bo'lib qolmasin.
+export const quality = isTouch ? { ...PRESETS[level], pixelRatio: Math.max(PRESETS[level].pixelRatio, 0.95) } : PRESETS[level];
 
 // Sozlama o'zgarsa sahifa qayta yuklanadi — soya va materiallar boshidan yaratiladi.
 export function saveChoice(value) {

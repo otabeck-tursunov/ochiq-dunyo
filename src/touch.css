@@ -1,0 +1,116 @@
+/* Sensorli boshqaruv va kichik ekran uchun ko'rsatkichlar. */
+#touch {
+  position: fixed;
+  inset: 0;
+  z-index: 3;
+  touch-action: none;
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+  font-family: "Segoe UI", system-ui, sans-serif;
+}
+#touch.off { display: none; }
+
+#t-move { position: absolute; left: 0; bottom: 0; width: 42%; height: 72%; touch-action: none; }
+#t-look { position: absolute; right: 0; top: 0; width: 58%; height: 100%; touch-action: none; }
+#t-base {
+  position: fixed;
+  left: calc(96px + env(safe-area-inset-left));
+  top: calc(100% - 96px);
+  width: 112px;
+  height: 112px;
+  margin: -56px 0 0 -56px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+  background: rgba(0, 0, 0, 0.18);
+  pointer-events: none;
+}
+#t-base.on { border-color: #ff8a2a; }
+#t-knob { position: absolute; left: 30px; top: 30px; width: 48px; height: 48px; border-radius: 50%; background: rgba(255, 255, 255, 0.45); }
+
+.tb {
+  position: absolute;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  width: 50px;
+  height: 50px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.4);
+  background: rgba(10, 14, 20, 0.45);
+  color: #fff;
+  font: 800 11px/1.1 "Segoe UI", system-ui, sans-serif;
+  letter-spacing: 0.04em;
+  touch-action: none;
+  -webkit-tap-highlight-color: transparent;
+}
+.tb.down { background: rgba(255, 138, 42, 0.7); }
+.tb.active { border-color: #ff8a2a; background: rgba(255, 138, 42, 0.45); }
+
+.fire { right: calc(26px + env(safe-area-inset-right)); bottom: 74px; width: 78px; height: 78px; border-color: #ff8a2a; font-size: 13px; }
+.fire2 { left: calc(18px + env(safe-area-inset-left)); top: 42%; width: 58px; height: 58px; }
+.aim { right: calc(22px + env(safe-area-inset-right)); bottom: 168px; font-size: 24px; }
+.jump { right: calc(120px + env(safe-area-inset-right)); bottom: 22px; font-size: 22px; }
+.crouch { right: calc(180px + env(safe-area-inset-right)); bottom: 22px; }
+.prone { right: calc(240px + env(safe-area-inset-right)); bottom: 22px; }
+.reload { right: calc(118px + env(safe-area-inset-right)); bottom: 88px; font-size: 22px; }
+.leanl { right: calc(118px + env(safe-area-inset-right)); bottom: 154px; width: 42px; height: 42px; font-size: 15px; }
+.leanr { right: calc(70px + env(safe-area-inset-right)); bottom: 218px; width: 42px; height: 42px; font-size: 15px; }
+.use { right: calc(180px + env(safe-area-inset-right)); bottom: 92px; width: auto; min-width: 84px; height: 44px; padding: 0 14px; border-radius: 10px; background: rgba(255, 138, 42, 0.85); border-color: #fff; color: #190b02; font-size: 13px; }
+.pause { left: calc(50% + 96px); top: calc(8px + env(safe-area-inset-top)); width: 40px; height: 40px; font-size: 14px; }
+
+#t-slots { position: absolute; left: 50%; top: calc(8px + env(safe-area-inset-top)); transform: translateX(-68%); display: flex; gap: 6px; }
+#t-slots .tb { position: static; width: auto; min-width: 58px; max-width: 86px; height: 40px; padding: 0 8px; border-radius: 8px; white-space: nowrap; overflow: hidden; }
+#t-slots .drop { min-width: 40px; font-size: 18px; }
+
+/* Jipda faqat haydashga kerakli tugmalar qoladi. */
+#touch.driving .foot, #touch.driving #t-slots { display: none; }
+#touch.driving .jump { right: calc(30px + env(safe-area-inset-right)); bottom: 80px; width: 76px; height: 76px; }
+#touch.driving .use { right: calc(130px + env(safe-area-inset-right)); }
+
+#t-rotate { display: none; }
+@media (orientation: portrait) {
+  #t-rotate { display: flex; position: absolute; inset: 0; align-items: center; justify-content: center; padding: 30px; text-align: center; background: rgba(5, 8, 12, 0.94); color: #fff; font-size: 20px; font-weight: 700; }
+}
+
+/* ---- Sensorli qurilmada ko'rsatkichlar tugmalar bilan ustma-ust tushmasin ---- */
+.touch body { touch-action: none; overscroll-behavior: none; }
+.touch #hud #prompt, .touch #hud #slots { display: none; }
+.touch #objective { left: calc(10px + env(safe-area-inset-left)); top: 8px; max-width: 210px; font-size: 11px; line-height: 1.35; max-height: 38%; overflow: hidden; }
+.touch #minimap { width: 104px; height: 104px; right: calc(10px + env(safe-area-inset-right)); top: 8px; }
+.touch #health { left: 50%; bottom: 8px; width: 180px; height: 16px; transform: translateX(-50%); }
+.touch #health-text { line-height: 14px; font-size: 11px; }
+.touch #ammo { right: auto; left: 50%; bottom: 28px; transform: translateX(-50%); text-align: center; }
+.touch #weapon-name { font-size: 11px; }
+.touch #ammo-count { font-size: 20px; }
+.touch #stance { left: 50%; bottom: 80px; transform: translateX(-50%); font-size: 12px; }
+.touch #message { top: 22%; font-size: 15px; padding: 0 20%; box-sizing: border-box; }
+
+/* ---- Past ekranli telefonda menyu ---- */
+@media (max-height: 520px) {
+  .touch #menu .shell { padding: 14px calc(16px + env(safe-area-inset-left)); gap: 12px; }
+  .touch #menu .brand-main { font-size: 34px; }
+  .touch #menu .brand-tag { display: none; }
+  .touch #menu .brand-top { font-size: 11px; }
+  .touch #menu .mark { width: 38px; height: 38px; }
+  .touch #menu .btn { padding: 11px 16px; }
+  .touch #menu .btn small { display: none; }
+  .touch #menu .btn:hover:not(:disabled) { transform: none; }
+  .touch #menu .stack { gap: 7px; }
+  .touch #menu .foot { padding-top: 0; }
+  .touch #menu[data-screen="home"] .stack { display: grid; grid-template-columns: 1fr 1fr; width: min(560px, 100%); }
+  .touch #menu.ingame .stack { gap: 6px; }
+  .touch #menu .state-title h2 { font-size: 20px; margin-bottom: 4px; }
+  .touch #menu .state-title p { font-size: 12px; line-height: 1.4; }
+  .touch #menu .state-title { padding: 0; }
+  .touch #menu .card-panel { padding: 14px 16px; }
+  .touch #menu .field { margin-bottom: 12px; }
+  .touch #menu .mode small { display: none; }
+  .touch #menu .mode { padding: 10px; gap: 5px; }
+  .touch #menu .cards { grid-template-columns: repeat(3, 1fr); }
+}
+.touch #menu .keys-touch { display: block; }
+.touch #menu .keys { display: none; }
+#menu .keys-touch { display: none; }
+#menu .keys-touch { margin-bottom: 18px; line-height: 1.8; font-size: 13px; color: var(--muted); }
